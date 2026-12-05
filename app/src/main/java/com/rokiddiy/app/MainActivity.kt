@@ -1,8 +1,11 @@
 package com.rokiddiy.app
 
 import android.app.Activity
+import android.app.ActivityOptions
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -64,6 +67,8 @@ class MainActivity : Activity() {
     private lateinit var webStatusText: TextView
     private lateinit var browserSnapshotButton: Button
     private lateinit var embeddedBrowserView: WebView
+    private lateinit var appShelfStatusText: TextView
+    private lateinit var appShelfContainer: LinearLayout
     private lateinit var phonePoseTracker: PhonePoseTracker
     private lateinit var max2PoseTracker: Max2UsbPoseTracker
 
@@ -142,6 +147,11 @@ class MainActivity : Activity() {
         refreshDisplays(openWhenFound = true)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::appShelfStatusText.isInitialized) refreshAppShelf()
+    }
+
     override fun onStop() {
         if (listenerRegistered) {
             displayManager.unregisterDisplayListener(displayListener)
@@ -195,7 +205,7 @@ class MainActivity : Activity() {
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
         content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.10 · 3DoF, SBS, Browser und Medien", 16f, MUTED),
+            text("v0.11 · 3DoF, SBS, Apps, Browser und Medien", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -205,6 +215,19 @@ class MainActivity : Activity() {
         statusCard.addView(statusText, verticalParams(bottom = 12))
         statusCard.addView(displayListText, verticalParams())
         content.addView(statusCard, verticalParams(bottom = 18))
+
+        val appCard = card()
+        appCard.addView(text("APP-BIBLIOTHEK", 12f, MINT, bold = true), verticalParams(bottom = 8))
+        appCard.addView(
+            text("Installierte Android-Apps starten. Wenn Android App-Starts auf dem externen Display erlaubt, versucht RokidDIY diesen Weg; sonst öffnet sich die App normal auf dem Handy.", 14f, MUTED),
+            verticalParams(bottom = 8)
+        )
+        appShelfStatusText = text("Suche nach installierten Apps …", 14f, WHITE)
+        appCard.addView(appShelfStatusText, verticalParams(bottom = 8))
+        appShelfContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        appCard.addView(appShelfContainer, verticalParams())
+        appCard.addView(button("Apps neu laden") { refreshAppShelf() }, verticalParams(top = 8))
+        content.addView(appCard, verticalParams(bottom = 18))
 
         val motionCard = card()
         motionCard.addView(text("BEWEGUNG · 3DoF-VORSCHAU", 12f, MINT, bold = true), verticalParams(bottom = 8))
@@ -388,6 +411,87 @@ class MainActivity : Activity() {
         return scrollView
     }
 
+    private fun refreshAppShelf() {
+        if (!::appShelfStatusText.isInitialized || !::appShelfContainer.isInitialized) return
+        appShelfContainer.removeAllViews()
+
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        val installedApps = packageManager.queryIntentActivities(launcherIntent, 0)
+            .asSequence()
+            .mapNotNull { resolved ->
+                val activityInfo = resolved.activityInfo ?: return@mapNotNull null
+                if (activityInfo.packageName == packageName) null else resolved
+            }
+            .distinctBy { it.activityInfo.packageName }
+            .sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale.getDefault()) }
+            .toList()
+
+        if (installedApps.isEmpty()) {
+            appShelfStatusText.text = "Keine startbaren Apps gefunden."
+            return
+        }
+
+        val supportsSecondaryActivities = packageManager.hasSystemFeature(
+            PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS
+        )
+        val displayTarget = activeDisplayId != Display.INVALID_DISPLAY && supportsSecondaryActivities
+        appShelfStatusText.text = buildString {
+            append("${installedApps.size} Apps gefunden.")
+            append(
+                if (displayTarget) {
+                    " Starts auf dem externen Display werden angefragt."
+                } else {
+                    " Android startet sie auf dem normalen App-Bildschirm."
+                }
+            )
+        }
+
+        installedApps.forEach { resolveInfo ->
+            val label = resolveInfo.loadLabel(packageManager).toString()
+            val appPackageName = resolveInfo.activityInfo.packageName
+            val launchIntent = packageManager.getLaunchIntentForPackage(appPackageName)
+                ?: Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setClassName(appPackageName, resolveInfo.activityInfo.name)
+            appShelfContainer.addView(
+                button("$label öffnen") { launchInstalledApp(launchIntent, label) },
+                verticalParams(top = 3)
+            )
+        }
+    }
+
+    private fun launchInstalledApp(intent: Intent, label: String) {
+        val targetDisplayId = activeDisplayId
+        val canRequestSecondaryDisplay =
+            targetDisplayId != Display.INVALID_DISPLAY &&
+                packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)
+
+        if (canRequestSecondaryDisplay) {
+            try {
+                val options = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplayId)
+                startActivity(intent, options.toBundle())
+                appShelfStatusText.text = "$label wird auf dem externen Display angefragt. Android kann den Start je nach Gerät ablehnen."
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Retry on the default display below.
+            } catch (_: SecurityException) {
+                // Retry on the default display below.
+            } catch (_: IllegalArgumentException) {
+                // Retry on the default display below.
+            }
+        }
+
+        try {
+            startActivity(intent)
+            appShelfStatusText.text = "$label wird auf dem normalen App-Bildschirm geöffnet."
+        } catch (_: ActivityNotFoundException) {
+            appShelfStatusText.text = "$label konnte nicht gestartet werden."
+        } catch (_: SecurityException) {
+            appShelfStatusText.text = "Android hat den Start von $label blockiert."
+        }
+    }
+
     private fun refreshDisplays(openWhenFound: Boolean) {
         val displays = displayManager
             .getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
@@ -399,6 +503,7 @@ class MainActivity : Activity() {
             displayListText.text = "Verbinde die Brille per USB-C (DisplayPort) und tippe auf „Erneut suchen“."
             closePresentation()
             updatePresentationText()
+            refreshAppShelf()
             return
         }
 
@@ -415,6 +520,7 @@ class MainActivity : Activity() {
             showPresentation(displays.first())
         }
         updatePresentationText()
+        refreshAppShelf()
     }
 
     private fun pickVideo() {

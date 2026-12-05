@@ -1,10 +1,11 @@
-# RokidDIY v0.10
+# RokidDIY v0.11
 
 RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spatial-Desktop-Vorschau auf dem Galaxy Z Flip 5 mit Rokid Max 2.
 
-## Aktueller Stand: v0.10
+## Aktueller Stand: v0.11
 
 - Erkennt externe Android-Präsentationsdisplays und öffnet dort automatisch eine eigene Ansicht.
+- Listet installierte Android-Apps auf und startet sie. Wenn Android App-Aktivitäten auf dem externen Display zulässt, fragt RokidDIY diesen Start an; andernfalls startet die App normal auf dem Handy.
 - Projiziert drei eigene Flächen als räumliche Karten: Desktop, Browser und Medien.
 - Zeichnet eine umschaltbare SBS-Vorschau mit getrennten Links-/Rechtsaugenbildern auf Handy und externem Display.
 - Fragt bei einer erkannten Rokid Max 2 den Android-USB-Zugriff an und liest deren IMU-Berichte nur lesend aus.
@@ -22,13 +23,17 @@ Die USB-Anbindung und die Gyroskop-Auswertung sind experimentell und wurden hier
 
 Die SBS-Vorschau ist ein stereoskopisches Testbild für RokidDIYs eigene Flächen. Eine separate Taste sendet einen dokumentierten Moduswechsel an die Max 2, prüft den gelesenen Modus und versucht beim Zurückstellen, den zuvor aktiven Modus wiederherzustellen. Diese Steuerung wurde noch nicht an einer echten Brille geprüft; bei einer USB-Trennung kann die Wiederherstellung scheitern. Lokale Videos und unterstützte Netzwerkstreams laufen als 3DoF-Karte; der sichtbare TextureView wird ungefähr zehnmal pro Sekunde in die Raumfläche kopiert. Bei Half-SBS und Full-SBS kann RokidDIY die beiden Augenbilder trennen. Die Datei muss bereits SBS enthalten, und die Brille muss separat in den SBS-Modus geschaltet werden. Android muss den Codec unterstützen; MV-HEVC-Decodierung und Spatial-Video-Umwandlung sind nicht enthalten. HTTPS-Progressive-Streams, HLS mit MPEG-2-TS und RTSP hängen vom Android-Decoder und vom Anbieter ab. Geschützte Videos und Streams mit besonderen Anmeldeverfahren werden nicht zugesichert. Der eigene Browser kann HTTPS-Seiten laden, ist aber kein VR-/WebXR-Browser. Die sichtbare Webseite wird etwa zweimal pro Sekunde als Bild in die mittlere 3DoF-Fläche kopiert. Das ist keine interaktive Webseite im Raum; Eingaben, Links und Scrollen bedienst du weiterhin im Handy-Browser. Je nach Android/WebView kann die Aufnahme leer oder unvollständig sein, und DRM-Inhalte sind ausgeschlossen. Die Raumansicht reagiert auf 3DoF-Drehung, hat aber noch keine Positionsverfolgung. Andere Android-Apps werden noch nicht als unabhängige Fenster eingeblendet.
 
+### Grenzen der App-Bibliothek
+
+Die App-Bibliothek startet installierte Apps über ihre normalen Android-Startaktivitäten. Android entscheidet, ob eine Aktivität auf dem externen Display laufen darf; dafür müssen Gerät und Display sekundäre App-Aktivitäten unterstützen. Eine gestartete App wird dadurch nicht als unabhängiges, frei verschiebbares Fenster in RokidDIY eingebettet. RokidDIY ist weiterhin eine normale App und kein YodaOS-Systemlauncher.
+
 ## Geplante Ausbaustufen
 
 1. Mit Max 2 am Flip 5 USB-Erkennung, Berichtstakt, Achsen und Einheiten prüfen und die 3DoF-Fusion kalibrieren.
 2. SBS-Moduswechsel und Rückstellung durch die Brille validieren; Sensorfusion mit Beschleunigungsdaten gegen Drift verbessern.
 3. Videoformate, SBS-Trennung und flüssige 3DoF-Wiedergabe auf dem Flip 5 und mit der Max 2 prüfen; MV-HEVC und Spatial-Video-Umwandlung untersuchen.
 4. Browseraufnahme auf dem Flip prüfen und dann Streaming, lokale Mediathek sowie Eingabegeräte ergänzen.
-5. Eigenen Launcher und weitere Station-2-ähnliche App-Funktionen ergänzen.
+5. Den App-Start mit Flip 5 und Max 2 prüfen; danach eigene Launcher-Oberfläche, Eingabegeräte und Streaming-Clients stufenweise ausbauen.
 
 Eine belegte Übersicht der Station-2-Funktionen, dem RokidDIY-Stand und den Hardware-/Systemgrenzen steht in [docs/station-2-feature-matrix.md](docs/station-2-feature-matrix.md).
 
