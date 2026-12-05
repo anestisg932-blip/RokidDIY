@@ -59,6 +59,7 @@ class MainActivity : Activity() {
     private lateinit var mediaSeekBar: SeekBar
     private lateinit var mediaTimeText: TextView
     private lateinit var mediaStereoModeButton: Button
+    private lateinit var mediaStreamUrlInput: EditText
     private lateinit var webAddressInput: EditText
     private lateinit var webStatusText: TextView
     private lateinit var browserSnapshotButton: Button
@@ -74,6 +75,7 @@ class MainActivity : Activity() {
     private var glassesSbsModeActive = false
     private var pendingGlassesSbsMode: Boolean? = null
     private var selectedVideoUri: Uri? = null
+    private var activeMediaSourceLabel = "Video"
     private var pendingMediaUri: Uri? = null
     private var mediaPlayer: MediaPlayer? = null
     private var mediaSurface: Surface? = null
@@ -193,7 +195,7 @@ class MainActivity : Activity() {
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
         content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.9 · 3DoF, SBS, Browser und Medien", 16f, MUTED),
+            text("v0.10 · 3DoF, SBS, Browser und Medien", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -234,9 +236,9 @@ class MainActivity : Activity() {
         content.addView(motionCard, verticalParams(bottom = 18))
 
         val mediaCard = card()
-        mediaCard.addView(text("LOKALE MEDIEN", 12f, MINT, bold = true), verticalParams(bottom = 8))
+        mediaCard.addView(text("MEDIEN · LOKAL & STREAM", 12f, MINT, bold = true), verticalParams(bottom = 8))
         mediaCard.addView(
-            text("Lokale Videos laufen jetzt als bewegte Karte in der 3DoF-Raumansicht. Für 3D brauchst du eine Half-SBS- oder Full-SBS-Datei; die Augenbilder werden getrennt auf die räumliche Fläche gelegt.", 14f, MUTED),
+            text("Lokale Videos und unterstützte HTTPS-/RTSP-Streams laufen als bewegte Karte in der 3DoF-Raumansicht. Für 3D brauchst du eine Half-SBS- oder Full-SBS-Datei; geschützte Streamingdienste sind nicht enthalten.", 14f, MUTED),
             verticalParams(bottom = 10)
         )
         mediaStatusText = text("Noch kein Video ausgewählt.", 14f, WHITE)
@@ -266,6 +268,19 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)).apply { bottomMargin = dp(8) }
         )
         mediaCard.addView(button("Video auswählen") { pickVideo() }, verticalParams())
+        mediaStreamUrlInput = EditText(this).apply {
+            isSingleLine = true
+            hint = "HTTPS- oder RTSP-Streamadresse"
+            setTextColor(WHITE)
+            setHintTextColor(MUTED)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_GO) { openMediaStream(); true } else false
+            }
+        }
+        mediaCard.addView(mediaStreamUrlInput, verticalParams(top = 8))
+        mediaCard.addView(button("Stream in Raumfläche öffnen") { openMediaStream() }, verticalParams(top = 4))
         val mediaActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         mediaPlaybackButton = button("Abspielen") { toggleVideoPlayback() }
         mediaActions.addView(mediaPlaybackButton, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginEnd = dp(7) })
@@ -418,17 +433,29 @@ class MainActivity : Activity() {
         val uri = data?.data ?: return
         runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         selectedVideoUri = uri
-        startMediaPlayback(uri)
+        startMediaPlayback(uri, "Lokale Datei")
     }
 
-    private fun startMediaPlayback(uri: Uri) {
+    private fun openMediaStream() {
+        val value = mediaStreamUrlInput.text.toString().trim()
+        val uri = runCatching { Uri.parse(value) }.getOrNull()
+        val scheme = uri?.scheme?.lowercase(Locale.ROOT)
+        if (uri == null || scheme !in setOf("https", "rtsp") || uri.host.isNullOrBlank()) {
+            mediaStatusText.text = "Bitte eine gültige HTTPS- oder RTSP-Adresse eingeben."
+            return
+        }
+        startMediaPlayback(uri, "Netzwerkstream")
+    }
+
+    private fun startMediaPlayback(uri: Uri, sourceLabel: String = activeMediaSourceLabel) {
         stopMediaPlayback()
         stopBrowser()
         selectedVideoUri = uri
+        activeMediaSourceLabel = sourceLabel
         pendingMediaUri = uri
         mediaPreviewView.visibility = View.VISIBLE
         mediaPlaybackButton.text = "Vorbereiten …"
-        mediaStatusText.text = "Video wird für die 3DoF-Medienfläche vorbereitet …"
+        mediaStatusText.text = "$activeMediaSourceLabel wird für die 3DoF-Medienfläche vorbereitet …"
         if (mediaPreviewView.isAvailable) {
             mediaPreviewView.surfaceTexture?.let { prepareSpatialVideo(uri, it) }
         }
@@ -456,7 +483,7 @@ class MainActivity : Activity() {
             updateMediaPreviewAspectRatio(preparedPlayer.videoWidth, preparedPlayer.videoHeight)
             preparedPlayer.start()
             mediaPlaybackButton.text = "Pause"
-            mediaStatusText.text = "Video läuft als bewegte 3DoF-Medienfläche."
+            mediaStatusText.text = "$activeMediaSourceLabel läuft als bewegte 3DoF-Medienfläche."
             copyMediaFrameToSpatialPanel()
             mediaFrameHandler.removeCallbacks(mediaFrameRunnable)
             mediaFrameHandler.postDelayed(mediaFrameRunnable, MEDIA_FRAME_INTERVAL_MS)
@@ -464,13 +491,24 @@ class MainActivity : Activity() {
         player.setOnVideoSizeChangedListener { changedPlayer, videoWidth, videoHeight ->
             if (mediaPlayer === changedPlayer) updateMediaPreviewAspectRatio(videoWidth, videoHeight)
         }
+        player.setOnInfoListener { infoPlayer, what, _ ->
+            if (mediaPlayer === infoPlayer) {
+                when (what) {
+                    MediaPlayer.MEDIA_INFO_BUFFERING_START -> mediaStatusText.text = "$activeMediaSourceLabel puffert …"
+                    MediaPlayer.MEDIA_INFO_BUFFERING_END -> if (infoPlayer.isPlaying) {
+                        mediaStatusText.text = "$activeMediaSourceLabel läuft als bewegte 3DoF-Medienfläche."
+                    }
+                }
+            }
+            false
+        }
         player.setOnCompletionListener { completedPlayer ->
             if (mediaPlayer !== completedPlayer) return@setOnCompletionListener
             mediaFrameHandler.removeCallbacks(mediaFrameRunnable)
             copyMediaFrameToSpatialPanel()
             updateMediaProgress(completedPlayer)
             mediaPlaybackButton.text = "Abspielen"
-            mediaStatusText.text = "Video beendet; das letzte Bild bleibt in der Raumfläche stehen."
+            mediaStatusText.text = "$activeMediaSourceLabel beendet; das letzte Bild bleibt in der Raumfläche stehen."
         }
         player.setOnErrorListener { failedPlayer, _, _ ->
             if (mediaPlayer === failedPlayer) {
@@ -484,7 +522,11 @@ class MainActivity : Activity() {
             true
         }
         try {
-            player.setDataSource(this, uri)
+            if (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("rtsp", ignoreCase = true)) {
+                player.setDataSource(uri.toString())
+            } else {
+                player.setDataSource(this, uri)
+            }
             player.setSurface(surface)
             player.prepareAsync()
         } catch (_: Exception) {
@@ -499,7 +541,7 @@ class MainActivity : Activity() {
         val player = mediaPlayer
         if (player == null || !mediaPrepared) {
             val uri = selectedVideoUri
-            if (uri != null) startMediaPlayback(uri) else mediaStatusText.text = "Wähle zuerst ein Video aus."
+            if (uri != null) startMediaPlayback(uri, activeMediaSourceLabel) else mediaStatusText.text = "Wähle zuerst ein Video aus."
             return
         }
         if (player.isPlaying) {
@@ -510,7 +552,7 @@ class MainActivity : Activity() {
         } else {
             player.start()
             mediaPlaybackButton.text = "Pause"
-            mediaStatusText.text = "Video läuft als bewegte 3DoF-Medienfläche."
+            mediaStatusText.text = "$activeMediaSourceLabel läuft als bewegte 3DoF-Medienfläche."
             copyMediaFrameToSpatialPanel()
             mediaFrameHandler.removeCallbacks(mediaFrameRunnable)
             mediaFrameHandler.postDelayed(mediaFrameRunnable, MEDIA_FRAME_INTERVAL_MS)
@@ -534,6 +576,7 @@ class MainActivity : Activity() {
             setOnPreparedListener(null)
             setOnVideoSizeChangedListener(null)
             setOnCompletionListener(null)
+            setOnInfoListener(null)
             setOnErrorListener(null)
             runCatching { if (isPlaying) pause() }
             release()
@@ -581,7 +624,7 @@ class MainActivity : Activity() {
         if (mediaStereoMode != MEDIA_STEREO_2D) {
             mediaStatusText.text = "SBS-Augenbilder getrennt; die Brille muss zusätzlich im SBS-Modus sein."
         } else if (mediaPlayer?.isPlaying == true) {
-            mediaStatusText.text = "Video läuft als bewegte 3DoF-Medienfläche."
+            mediaStatusText.text = "$activeMediaSourceLabel läuft als bewegte 3DoF-Medienfläche."
         }
         copyMediaFrameToSpatialPanel()
     }

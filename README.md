@@ -1,15 +1,15 @@
-# RokidDIY v0.9
+# RokidDIY v0.10
 
 RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spatial-Desktop-Vorschau auf dem Galaxy Z Flip 5 mit Rokid Max 2.
 
-## Aktueller Stand: v0.9
+## Aktueller Stand: v0.10
 
 - Erkennt externe Android-Präsentationsdisplays und öffnet dort automatisch eine eigene Ansicht.
 - Projiziert drei eigene Flächen als räumliche Karten: Desktop, Browser und Medien.
 - Zeichnet eine umschaltbare SBS-Vorschau mit getrennten Links-/Rechtsaugenbildern auf Handy und externem Display.
 - Fragt bei einer erkannten Rokid Max 2 den Android-USB-Zugriff an und liest deren IMU-Berichte nur lesend aus.
 - Kann auf ausdrücklichen Tastendruck den Max-2-SBS-Modus anfordern, die Rückmeldung prüfen und beim Zurückstellen den vorherigen Modus wiederherstellen.
-- Spielt lokale Videos als bewegte Karte in der 3DoF-Raumansicht ab. Die Wiedergabe hat Pause, Fortschrittsregler und eine Auswahl für 2D, Half-SBS-3D oder Full-SBS-3D.
+- Spielt lokale Videos und unterstützte HTTPS-/RTSP-Netzwerkstreams als bewegte Karte in der 3DoF-Raumansicht ab. Die Wiedergabe hat Pause, Fortschrittsregler und eine Auswahl für 2D, Half-SBS-3D oder Full-SBS-3D.
 - Öffnet HTTPS-Seiten und Suchbegriffe im eigenen, auf dem Handy bedienbaren Browser. Mit gestarteter Raumvorschau wird der sichtbare Seiteninhalt ungefähr zweimal pro Sekunde in die Browserfläche der 3DoF-Ansicht kopiert.
 - Bewegt die Vorschau experimentell mit den Gyroskopdaten der Max 2; ohne Brille wird der Drehbewegungssensor des Handys verwendet.
 - Kann die Mitte neu setzen und zeigt die aktuelle Yaw-, Pitch- und Roll-Schätzung an.
@@ -20,7 +20,7 @@ RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spati
 
 Die USB-Anbindung und die Gyroskop-Auswertung sind experimentell und wurden hier noch nicht mit einer echten Max 2 geprüft. Die aktuelle Brillen-Auswertung integriert Gyroskopwerte; sie kann driften. Achsen, Sensoreinheiten und Kalibrierung müssen mit der Brille abgeglichen werden. Android fragt vor dem ersten USB-Zugriff um Erlaubnis.
 
-Die SBS-Vorschau ist ein stereoskopisches Testbild für RokidDIYs eigene Flächen. Eine separate Taste sendet einen dokumentierten Moduswechsel an die Max 2, prüft den gelesenen Modus und versucht beim Zurückstellen, den zuvor aktiven Modus wiederherzustellen. Diese Steuerung wurde noch nicht an einer echten Brille geprüft; bei einer USB-Trennung kann die Wiederherstellung scheitern. Lokale Videos laufen jetzt als 3DoF-Karte; der sichtbare TextureView wird ungefähr zehnmal pro Sekunde in die Raumfläche kopiert. Bei Half-SBS und Full-SBS kann RokidDIY die beiden Augenbilder trennen. Die Datei muss bereits SBS enthalten, und die Brille muss separat in den SBS-Modus geschaltet werden. Android muss den Codec unterstützen; MV-HEVC-Decodierung und Spatial-Video-Umwandlung sind nicht enthalten. Geschützte Videos können auf der kopierten Fläche schwarz bleiben. Der eigene Browser kann HTTPS-Seiten laden, ist aber kein VR-/WebXR-Browser. Die sichtbare Webseite wird etwa zweimal pro Sekunde als Bild in die mittlere 3DoF-Fläche kopiert. Das ist keine interaktive Webseite im Raum; Eingaben, Links und Scrollen bedienst du weiterhin im Handy-Browser. Je nach Android/WebView kann die Aufnahme leer oder unvollständig sein, und DRM-Inhalte sind ausgeschlossen. Die Raumansicht reagiert auf 3DoF-Drehung, hat aber noch keine Positionsverfolgung. Andere Android-Apps werden noch nicht als unabhängige Fenster eingeblendet.
+Die SBS-Vorschau ist ein stereoskopisches Testbild für RokidDIYs eigene Flächen. Eine separate Taste sendet einen dokumentierten Moduswechsel an die Max 2, prüft den gelesenen Modus und versucht beim Zurückstellen, den zuvor aktiven Modus wiederherzustellen. Diese Steuerung wurde noch nicht an einer echten Brille geprüft; bei einer USB-Trennung kann die Wiederherstellung scheitern. Lokale Videos und unterstützte Netzwerkstreams laufen als 3DoF-Karte; der sichtbare TextureView wird ungefähr zehnmal pro Sekunde in die Raumfläche kopiert. Bei Half-SBS und Full-SBS kann RokidDIY die beiden Augenbilder trennen. Die Datei muss bereits SBS enthalten, und die Brille muss separat in den SBS-Modus geschaltet werden. Android muss den Codec unterstützen; MV-HEVC-Decodierung und Spatial-Video-Umwandlung sind nicht enthalten. HTTPS-Progressive-Streams, HLS mit MPEG-2-TS und RTSP hängen vom Android-Decoder und vom Anbieter ab. Geschützte Videos und Streams mit besonderen Anmeldeverfahren werden nicht zugesichert. Der eigene Browser kann HTTPS-Seiten laden, ist aber kein VR-/WebXR-Browser. Die sichtbare Webseite wird etwa zweimal pro Sekunde als Bild in die mittlere 3DoF-Fläche kopiert. Das ist keine interaktive Webseite im Raum; Eingaben, Links und Scrollen bedienst du weiterhin im Handy-Browser. Je nach Android/WebView kann die Aufnahme leer oder unvollständig sein, und DRM-Inhalte sind ausgeschlossen. Die Raumansicht reagiert auf 3DoF-Drehung, hat aber noch keine Positionsverfolgung. Andere Android-Apps werden noch nicht als unabhängige Fenster eingeblendet.
 
 ## Geplante Ausbaustufen
 
@@ -69,7 +69,7 @@ Der Workflow unter `.github/workflows/android.yml` baut die Debug-APK auf GitHub
 5. Mit Max 2: Brille über USB-C anschließen, Bewegung starten und den Android-Dialog für den USB-Zugriff bestätigen. Ohne Brille verwendet der Test den Handy-Sensor.
 6. **Brille auf SBS umschalten** fordert den Modus an und liest ihn zurück. Mit **Vorherigen Modus wiederherstellen** versucht RokidDIY, den vorherigen Modus wiederherzustellen.
 7. Wird ein Präsentationsdisplay erkannt, erscheint die Vorschau auch dort.
-8. **Video auswählen** öffnet ein lokales Video. Es läuft als bewegte Fläche in der 3DoF-Ansicht und zugleich als Vorschau auf dem Handy. Pause und Position kannst du mit den Bedienelementen in der Medienkarte steuern.
+8. **Video auswählen** öffnet ein lokales Video. Alternativ gib eine HTTPS- oder RTSP-Adresse ein und tippe **Stream in Raumfläche öffnen**. Unterstützte Streams laufen als bewegte Fläche in der 3DoF-Ansicht; Pause und Position kannst du in der Medienkarte steuern.
 9. Bei einem bereits vorhandenen SBS-Video kannst du **Video: 2D**, **Video: Half-SBS 3D** oder **Video: Full-SBS 3D** durchschalten. Wähle die passende Form für deine Datei; die Max 2 muss separat in den SBS-Modus geschaltet sein.
 10. Eine HTTPS-Adresse oder ein Suchbegriff im **Browser** öffnet die Seite direkt in der App. Du kannst im Handyfenster scrollen und Links öffnen.
 11. Tippe auf **3DoF-Webseitenfläche starten**. Die mittlere Raumkarte erhält dann ungefähr zweimal pro Sekunde ein neues Bild. Das Browserfenster auf dem Handy muss dafür geöffnet bleiben.
