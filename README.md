@@ -1,14 +1,16 @@
-# RokidDIY v0.13
+# RokidDIY v0.14
 
 RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spatial-Desktop-Vorschau auf dem Galaxy Z Flip 5 mit Rokid Max 2.
 
-## Aktueller Stand: v0.13
+## Aktueller Stand: v0.14
 
 - Erkennt externe Android-Präsentationsdisplays und öffnet dort automatisch eine eigene Ansicht.
 - Listet installierte Android-Apps auf und startet sie. Wenn Android App-Aktivitäten auf dem externen Display zulässt, fragt RokidDIY diesen Start an; andernfalls startet die App normal auf dem Handy.
 - Projiziert drei eigene Flächen als räumliche Karten: Desktop, Browser und Medien.
 - Stellt jede eigene Raumfläche unabhängig auf schmal, normal oder breit.
 - Zeichnet eine umschaltbare SBS-Vorschau mit getrennten Links-/Rechtsaugenbildern auf Handy und externem Display.
+- Passt für die SBS-Vorschau den virtuellen Augenabstand von 53 bis 75 mm an. Rokid nennt denselben Software-IPD-Bereich für Station 2; RokidDIY verändert nur den virtuellen Kameraabstand und kann die optische Linsenposition nicht korrigieren ([Rokid-IPD-Angabe](https://global.rokid.com/blogs/station-2/what-is-the-range-of-pupil-distances-supported-by-station-2)).
+- Bietet einen experimentellen Sport-/Wackelfilter: schnelle Winkeländerungen werden adaptiv geglättet. Das verfolgt ein ähnliches Ziel wie Rokids Sportmodus, bildet dessen proprietäre Kalibrierung aber nicht nach und wurde nicht im Auto getestet ([Rokids Beschreibung des Sportmodus](https://global.rokid.com/en-hispano/blogs/station-2/how-does-the-station-2-handle-the-jittery-screen-with-the-max-glasses-the-ar-mode-is-bad-in-a-car-due-to-the-screen-shaking-is-this-fixed)).
 - Fragt bei einer erkannten Rokid Max 2 den Android-USB-Zugriff an und liest deren IMU-Berichte nur lesend aus.
 - Kann auf ausdrücklichen Tastendruck den Max-2-SBS-Modus anfordern, die Rückmeldung prüfen und beim Zurückstellen den vorherigen Modus wiederherstellen.
 - Spielt lokale Videos und unterstützte HTTPS-/RTSP-Netzwerkstreams als bewegte Karte in der 3DoF-Raumansicht ab. Die Wiedergabe hat Pause, Fortschrittsregler und eine Auswahl für 2D, Half-SBS-3D oder Full-SBS-3D.
@@ -30,12 +32,12 @@ Die SBS-Vorschau ist ein stereoskopisches Testbild für RokidDIYs eigene Fläche
 
 Die App-Bibliothek startet installierte Apps über ihre normalen Android-Startaktivitäten. Android entscheidet, ob eine Aktivität auf dem externen Display laufen darf; dafür müssen Gerät und Display sekundäre App-Aktivitäten unterstützen. Eine gestartete App wird dadurch nicht als unabhängiges, frei verschiebbares Fenster in RokidDIY eingebettet. RokidDIY ist weiterhin eine normale App und kein YodaOS-Systemlauncher.
 
-Die Größenwahl ändert die relative Breite und Höhe jeder RokidDIY-Karte. Sie zeigt noch keine kalibrierten Zollmaße oder den optischen Bildwinkel der Max 2 an.
+Die Größenwahl ändert die relative Breite und Höhe jeder RokidDIY-Karte. Sie zeigt noch keine kalibrierten Zollmaße oder den optischen Bildwinkel der Max 2 an. Die IPD-Vorschau ändert die virtuelle Augenbasis der SBS-Kamera, nicht den optischen Linsenabstand. Der Wert muss an einer echten Max 2 geprüft werden.
 
 ## Geplante Ausbaustufen
 
 1. Mit Max 2 am Flip 5 USB-Erkennung, Berichtstakt, Achsen und Einheiten prüfen; danach Bias-Kalibrierung und 3DoF-Langzeitdrift messen.
-2. SBS-Moduswechsel und Rückstellung durch die Brille validieren; Sensorfusion und Bewegungskomfort abstimmen.
+2. IPD-Vorschau und Bewegungsfilter an Max 2 prüfen; SBS-Moduswechsel und Rückstellung validieren sowie Sensorfusion und Bewegungskomfort abstimmen.
 3. Videoformate, SBS-Trennung und flüssige 3DoF-Wiedergabe auf dem Flip 5 und mit der Max 2 prüfen; MV-HEVC und Spatial-Video-Umwandlung untersuchen.
 4. Browseraufnahme auf dem Flip prüfen und dann Streaming, lokale Mediathek sowie Eingabegeräte ergänzen.
 5. Den App-Start mit Flip 5 und Max 2 prüfen; danach eigene Launcher-Oberfläche, Eingabegeräte und Streaming-Clients stufenweise ausbauen.
@@ -75,14 +77,15 @@ Der Workflow unter `.github/workflows/android.yml` baut die Debug-APK auf GitHub
 1. Installiere die Debug-APK auf dem Android-Gerät.
 2. Starte **Bewegung starten** und drehe das Handy, um die Vorschau zu bewegen.
 3. Tippe auf **Mitte setzen**, um die aktuelle Blickrichtung als Ausgangspunkt zu verwenden.
-4. **SBS-Vorschau aktivieren** zeigt auf jeder Hälfte ein eigenes Augenbild.
-5. Mit Max 2: Brille über USB-C anschließen, Bewegung starten und den Android-Dialog für den USB-Zugriff bestätigen. Für die Gyro-Bias-Kalibrierung lege die Brille ruhig ab und tippe **Max 2 ruhig kalibrieren · 6 Sekunden**. Ohne Brille verwendet der Test den Handy-Sensor.
-6. **Brille auf SBS umschalten** fordert den Modus an und liest ihn zurück. Mit **Vorherigen Modus wiederherstellen** versucht RokidDIY, den vorherigen Modus wiederherzustellen.
-7. Wird ein Präsentationsdisplay erkannt, erscheint die Vorschau auch dort.
-8. **Video auswählen** öffnet ein lokales Video. Alternativ gib eine HTTPS- oder RTSP-Adresse ein und tippe **Stream in Raumfläche öffnen**. Unterstützte Streams laufen als bewegte Fläche in der 3DoF-Ansicht; Pause und Position kannst du in der Medienkarte steuern.
-9. Bei einem bereits vorhandenen SBS-Video kannst du **Video: 2D**, **Video: Half-SBS 3D** oder **Video: Full-SBS 3D** durchschalten. Wähle die passende Form für deine Datei; die Max 2 muss separat in den SBS-Modus geschaltet sein.
-10. Eine HTTPS-Adresse oder ein Suchbegriff im **Browser** öffnet die Seite direkt in der App. Du kannst im Handyfenster scrollen und Links öffnen.
-11. Tippe auf **3DoF-Webseitenfläche starten**. Die mittlere Raumkarte erhält dann ungefähr zweimal pro Sekunde ein neues Bild. Das Browserfenster auf dem Handy muss dafür geöffnet bleiben.
+4. **SBS-Vorschau aktivieren** zeigt auf jeder Hälfte ein eigenes Augenbild. Der IPD-Schieber ändert die virtuelle Augenbasis zwischen 53 und 75 mm; auf dem Handy ist das ein Geometrie-Test, keine Brillenkalibrierung.
+5. **Sport-/Wackelfilter** schaltet die experimentelle adaptive Glättung ein oder aus. Du kannst sie ohne Max 2 mit dem Handy-Sensor testen; sie ist nicht Rokids proprietäre Fahrzeugkalibrierung.
+6. Mit Max 2: Brille über USB-C anschließen, Bewegung starten und den Android-Dialog für den USB-Zugriff bestätigen. Für die Gyro-Bias-Kalibrierung lege die Brille ruhig ab und tippe **Max 2 ruhig kalibrieren · 6 Sekunden**. Ohne Brille verwendet der Test den Handy-Sensor.
+7. **Brille auf SBS umschalten** fordert den Modus an und liest ihn zurück. Mit **Vorherigen Modus wiederherstellen** versucht RokidDIY, den vorherigen Modus wiederherzustellen.
+8. Wird ein Präsentationsdisplay erkannt, erscheint die Vorschau auch dort.
+9. **Video auswählen** öffnet ein lokales Video. Alternativ gib eine HTTPS- oder RTSP-Adresse ein und tippe **Stream in Raumfläche öffnen**. Unterstützte Streams laufen als bewegte Fläche in der 3DoF-Ansicht; Pause und Position kannst du in der Medienkarte steuern.
+10. Bei einem bereits vorhandenen SBS-Video kannst du **Video: 2D**, **Video: Half-SBS 3D** oder **Video: Full-SBS 3D** durchschalten. Wähle die passende Form für deine Datei; die Max 2 muss separat in den SBS-Modus geschaltet sein.
+11. Eine HTTPS-Adresse oder ein Suchbegriff im **Browser** öffnet die Seite direkt in der App. Du kannst im Handyfenster scrollen und Links öffnen.
+12. Tippe auf **3DoF-Webseitenfläche starten**. Die mittlere Raumkarte erhält dann ungefähr zweimal pro Sekunde ein neues Bild. Das Browserfenster auf dem Handy muss dafür geöffnet bleiben.
 
 Wenn kein Display erscheint, prüfe zuerst, ob das Smartphone über USB-C ein Bild ausgibt. Tippe danach auf **Erneut suchen**.
 

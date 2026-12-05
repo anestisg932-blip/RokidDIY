@@ -22,6 +22,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
 import android.view.Display
 import android.view.Gravity
@@ -54,6 +55,9 @@ class MainActivity : Activity() {
     private lateinit var motionStageView: SpatialStageView
     private lateinit var motionButton: Button
     private lateinit var stereoPreviewButton: Button
+    private lateinit var sportModeButton: Button
+    private lateinit var ipdValueText: TextView
+    private lateinit var ipdSeekBar: SeekBar
     private lateinit var glassesModeButton: Button
     private lateinit var glassesModeStatusText: TextView
     private lateinit var mediaStatusText: TextView
@@ -77,6 +81,9 @@ class MainActivity : Activity() {
     private var listenerRegistered = false
     private var motionEnabled = false
     private var stereoPreviewEnabled = false
+    private var sportModeEnabled = false
+    private val spatialPoseStabilizer = SpatialPoseStabilizer()
+    private var ipdMillimeters = SpatialStageView.DEFAULT_IPD_MILLIMETERS
     private val panelSizeIndices = intArrayOf(1, 1, 1)
     private val panelSizeButtons = mutableListOf<List<Button>>()
     private var glassesSbsModeActive = false
@@ -208,7 +215,7 @@ class MainActivity : Activity() {
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
         content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.13 · 3DoF-Fusion, Raumflächen, Apps und Medien", 16f, MUTED),
+            text("v0.14 · 3DoF-Fusion, IPD-Vorschau, Raumflächen und Medien", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -253,6 +260,31 @@ class MainActivity : Activity() {
         motionCard.addView(stereoPreviewButton, verticalParams(top = 10))
         motionCard.addView(
             text("Zeigt getrennte Bilder für linkes und rechtes Auge. Die Vorschau schaltet die Brille nicht in den SBS-Modus.", 13f, MUTED),
+            verticalParams(top = 4)
+        )
+        ipdValueText = text("Virtueller Augenabstand: ${ipdMillimeters} mm", 14f, WHITE)
+        motionCard.addView(ipdValueText, verticalParams(top = 12))
+        ipdSeekBar = SeekBar(this).apply {
+            max = SpatialStageView.MAX_IPD_MILLIMETERS - SpatialStageView.MIN_IPD_MILLIMETERS
+            progress = ipdMillimeters - SpatialStageView.MIN_IPD_MILLIMETERS
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    setIpdMillimeters(SpatialStageView.MIN_IPD_MILLIMETERS + progress)
+                }
+
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }
+        motionCard.addView(ipdSeekBar, verticalParams())
+        motionCard.addView(
+            text("IPD-Vorschau · 53–75 mm. Ändert die virtuelle Augenbasis für die SBS-Darstellung, nicht die optische Linsenposition.", 13f, MUTED),
+            verticalParams(top = 2)
+        )
+        sportModeButton = button("Sport-/Wackelfilter: aus") { toggleSportMode() }
+        motionCard.addView(sportModeButton, verticalParams(top = 12))
+        motionCard.addView(
+            text("Experimentelle adaptive Glättung gegen schnelle Bildunruhe. Sie ersetzt nicht Rokids Sportmodus und wurde nicht im Auto getestet.", 13f, MUTED),
             verticalParams(top = 4)
         )
         glassesModeButton = button("Brille auf SBS umschalten") { toggleGlassesSbsMode() }
@@ -1035,6 +1067,7 @@ class MainActivity : Activity() {
             presentation.show()
             presentation.setPose(currentPose)
             presentation.setStereoPreview(stereoPreviewEnabled)
+            presentation.setIpdMillimeters(ipdMillimeters)
             panelSizeIndices.forEachIndexed { index, sizeIndex -> presentation.setPanelSize(index, sizeIndex) }
             browserPanelBitmap?.let { presentation.setPanelBitmap(BROWSER_PANEL_INDEX, it) }
             mediaPanelBitmap?.let { presentation.setPanelBitmap(MEDIA_PANEL_INDEX, it) }
@@ -1095,6 +1128,7 @@ class MainActivity : Activity() {
 
     private fun startMotionTracking() {
         motionEnabled = true
+        spatialPoseStabilizer.reset(HeadPose(), SystemClock.elapsedRealtimeNanos())
         phonePoseTracker.stop()
         activePoseSource = null
         val attempt = max2PoseTracker.startWithStatus(::onPoseChanged, ::onMax2StatusChanged)
@@ -1161,6 +1195,7 @@ class MainActivity : Activity() {
             return
         }
         max2PoseTracker.stop()
+        spatialPoseStabilizer.reset(HeadPose(), SystemClock.elapsedRealtimeNanos())
         if (glassesSbsModeActive) clearGlassesModeState()
         activePoseSource = phonePoseTracker
         motionSourceLabel = "Handy-Sensor"
@@ -1180,6 +1215,7 @@ class MainActivity : Activity() {
     private fun recenterMotion() {
         max2PoseTracker.recenter()
         phonePoseTracker.recenter()
+        spatialPoseStabilizer.reset(HeadPose(), SystemClock.elapsedRealtimeNanos())
         motionStageView.setPose(HeadPose())
         activePresentation?.setPose(HeadPose())
         currentPose = HeadPose()
@@ -1195,6 +1231,26 @@ class MainActivity : Activity() {
         motionStageView.setStereoPreview(enabled)
         activePresentation?.setStereoPreview(enabled)
         stereoPreviewButton.text = if (stereoPreviewEnabled) "SBS-Vorschau ausschalten" else "SBS-Vorschau aktivieren"
+    }
+
+    private fun toggleSportMode() {
+        sportModeEnabled = !sportModeEnabled
+        spatialPoseStabilizer.reset(currentPose, SystemClock.elapsedRealtimeNanos())
+        sportModeButton.text = if (sportModeEnabled) {
+            "Sport-/Wackelfilter: an"
+        } else {
+            "Sport-/Wackelfilter: aus"
+        }
+    }
+
+    private fun setIpdMillimeters(value: Int) {
+        ipdMillimeters = value.coerceIn(
+            SpatialStageView.MIN_IPD_MILLIMETERS,
+            SpatialStageView.MAX_IPD_MILLIMETERS
+        )
+        ipdValueText.text = "Virtueller Augenabstand: $ipdMillimeters mm"
+        motionStageView.setIpdMillimeters(ipdMillimeters)
+        activePresentation?.setIpdMillimeters(ipdMillimeters)
     }
 
     private fun toggleGlassesSbsMode() {
@@ -1240,7 +1296,14 @@ class MainActivity : Activity() {
         if (stereoPreviewEnabled && ::stereoPreviewButton.isInitialized) setStereoPreview(false)
     }
 
-    private fun onPoseChanged(pose: HeadPose) {
+    private fun onPoseChanged(rawPose: HeadPose) {
+        val nowNs = SystemClock.elapsedRealtimeNanos()
+        val pose = if (sportModeEnabled) {
+            spatialPoseStabilizer.update(rawPose, nowNs)
+        } else {
+            spatialPoseStabilizer.reset(rawPose, nowNs)
+            rawPose
+        }
         currentPose = pose
         motionStageView.setPose(pose)
         activePresentation?.setPose(pose)

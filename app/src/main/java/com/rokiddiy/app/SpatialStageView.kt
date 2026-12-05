@@ -17,6 +17,7 @@ import kotlin.math.tan
 class SpatialStageView(context: Context) : View(context) {
     private var pose = HeadPose()
     private var stereoPreview = false
+    private var ipdMillimeters = DEFAULT_IPD_MILLIMETERS
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val hudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(167, 193, 208)
@@ -49,6 +50,14 @@ class SpatialStageView(context: Context) : View(context) {
     fun setStereoPreview(enabled: Boolean) {
         if (stereoPreview == enabled) return
         stereoPreview = enabled
+        postInvalidateOnAnimation()
+    }
+
+    /** Adjusts the virtual stereo camera separation; optical calibration still requires the glasses. */
+    fun setIpdMillimeters(value: Int) {
+        val adjusted = value.coerceIn(MIN_IPD_MILLIMETERS, MAX_IPD_MILLIMETERS)
+        if (ipdMillimeters == adjusted) return
+        ipdMillimeters = adjusted
         postInvalidateOnAnimation()
     }
 
@@ -89,8 +98,9 @@ class SpatialStageView(context: Context) : View(context) {
 
         if (stereoPreview && width >= 2) {
             val leftWidth = width / 2f
-            drawEye(canvas, 0f, 0f, leftWidth, height.toFloat(), -EYE_SEPARATION_METERS / 2f, "LINKS")
-            drawEye(canvas, leftWidth, 0f, width - leftWidth, height.toFloat(), EYE_SEPARATION_METERS / 2f, "RECHTS")
+            val eyeSeparationMeters = ipdMillimeters / 1000f
+            drawEye(canvas, 0f, 0f, leftWidth, height.toFloat(), -eyeSeparationMeters / 2f, "LINKS")
+            drawEye(canvas, leftWidth, 0f, width - leftWidth, height.toFloat(), eyeSeparationMeters / 2f, "RECHTS")
         } else {
             drawEye(canvas, 0f, 0f, width.toFloat(), height.toFloat(), 0f, "MONO")
         }
@@ -268,7 +278,9 @@ class SpatialStageView(context: Context) : View(context) {
         private const val TEXTURE_WIDTH = 640
         private const val TEXTURE_HEIGHT = 420
         private const val HORIZONTAL_FOV_DEGREES = 50.0
-        private const val EYE_SEPARATION_METERS = 0.064f
+        const val MIN_IPD_MILLIMETERS = 53
+        const val MAX_IPD_MILLIMETERS = 75
+        const val DEFAULT_IPD_MILLIMETERS = 64
         private const val NEAR_CLIP_METERS = 0.12
         private const val MAX_PROJECTED_COORDINATE = 100_000f
         private val PANEL_SIZE_SCALES = floatArrayOf(0.75f, 1f, 1.35f)
