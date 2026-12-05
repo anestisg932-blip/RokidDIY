@@ -12,17 +12,24 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.VideoView
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import java.util.Locale
 
 class MainActivity : Activity() {
@@ -38,6 +45,8 @@ class MainActivity : Activity() {
     private lateinit var glassesModeStatusText: TextView
     private lateinit var mediaStatusText: TextView
     private lateinit var mediaPlaybackButton: Button
+    private lateinit var webAddressInput: EditText
+    private lateinit var webStatusText: TextView
     private lateinit var phonePoseTracker: PhonePoseTracker
     private lateinit var max2PoseTracker: Max2UsbPoseTracker
 
@@ -52,6 +61,10 @@ class MainActivity : Activity() {
     private var activeVideoView: VideoView? = null
     private var mediaDialog: Dialog? = null
     private var mediaPresentation: RokidVideoPresentation? = null
+    private var activeWebView: WebView? = null
+    private var browserDialog: Dialog? = null
+    private var browserPresentation: RokidBrowserPresentation? = null
+    private var phoneBrowserAddressInput: EditText? = null
     private var activePoseSource: HeadPoseSource? = null
     private var motionSourceLabel = "Handy-Sensor"
     private var currentPose = HeadPose()
@@ -91,6 +104,7 @@ class MainActivity : Activity() {
         clearGlassesModeState()
         activePoseSource = null
         stopMediaPlayback(restoreSpatialPresentation = false)
+        stopBrowser(restoreSpatialPresentation = false)
         closePresentation()
         super.onStop()
     }
@@ -188,6 +202,36 @@ class MainActivity : Activity() {
         mediaCard.addView(mediaActions, verticalParams(top = 8))
         content.addView(mediaCard, verticalParams(bottom = 18))
 
+        val browserCard = card()
+        browserCard.addView(text("BROWSER", 12f, MINT, bold = true), verticalParams(bottom = 8))
+        browserCard.addView(
+            text("Öffnet normale HTTPS-Webseiten im RokidDIY-Browser. VR-WebXR, DRM-Streaming und ein frei schwebendes 3DoF-Browserfenster sind noch nicht enthalten.", 14f, MUTED),
+            verticalParams(bottom = 8)
+        )
+        webAddressInput = EditText(this).apply {
+            singleLine = true
+            hint = "Adresse oder Suchbegriff"
+            setTextColor(WHITE)
+            setHintTextColor(MUTED)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_GO) { openWebAddress(); true } else false
+            }
+        }
+        browserCard.addView(webAddressInput, verticalParams())
+        val browserOpenRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        browserOpenRow.addView(button("Webseite öffnen") { openWebAddress() }, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginEnd = dp(7) })
+        browserOpenRow.addView(button("Browser schließen") { stopBrowser() }, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginStart = dp(7) })
+        browserCard.addView(browserOpenRow, verticalParams(top = 6))
+        val browserNavRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        browserNavRow.addView(button("Zurück") { activeWebView?.takeIf { it.canGoBack() }?.goBack() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(7) })
+        browserNavRow.addView(button("Neu laden") { activeWebView?.reload() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(7) })
+        browserCard.addView(browserNavRow, verticalParams(top = 4))
+        webStatusText = text("Noch keine Webseite geöffnet.", 13f, MUTED)
+        browserCard.addView(webStatusText, verticalParams(top = 5))
+        content.addView(browserCard, verticalParams(bottom = 18))
+
         val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actionRow.addView(
             button("Erneut suchen") { refreshDisplays(openWhenFound = true) },
@@ -231,6 +275,10 @@ class MainActivity : Activity() {
         if (mediaTargetId != null && displays.none { it.displayId == mediaTargetId }) {
             stopMediaPlayback(restoreSpatialPresentation = false)
         }
+        val browserTargetId = browserPresentation?.targetDisplayId
+        if (browserTargetId != null && displays.none { it.displayId == browserTargetId }) {
+            stopBrowser(restoreSpatialPresentation = false)
+        }
 
         if (displays.isEmpty()) {
             if (mediaPresentation != null) stopMediaPlayback(restoreSpatialPresentation = false)
@@ -252,6 +300,11 @@ class MainActivity : Activity() {
         if (!currentStillAvailable) closePresentation()
         if (mediaPresentation != null) {
             statusText.text = "Video läuft auf der externen Anzeige"
+            updatePresentationText()
+            return
+        }
+        if (browserPresentation != null) {
+            statusText.text = "Browser läuft auf der externen Anzeige"
             updatePresentationText()
             return
         }
@@ -282,6 +335,7 @@ class MainActivity : Activity() {
 
     private fun startMediaPlayback(uri: Uri) {
         stopMediaPlayback(restoreSpatialPresentation = false)
+        stopBrowser(restoreSpatialPresentation = false)
         val display = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
             .firstOrNull { it.displayId != Display.DEFAULT_DISPLAY && (it.flags and Display.FLAG_PRESENTATION) != 0 }
         if (display != null) {
@@ -378,6 +432,174 @@ class MainActivity : Activity() {
         activeVideoView = null
         if (::mediaPlaybackButton.isInitialized) mediaPlaybackButton.text = "Abspielen"
         if (::mediaStatusText.isInitialized) mediaStatusText.text = "Wiedergabe gestoppt."
+        if (restoreSpatialPresentation && hadExternalPresentation && !isFinishing) {
+            refreshDisplays(openWhenFound = true)
+        }
+    }
+
+    private fun openWebAddress(address: String = webAddressInput.text.toString()) {
+        val url = normalizeWebAddress(address)
+        if (url == null) {
+            webStatusText.text = "Bitte eine HTTPS-Adresse oder einen Suchbegriff eingeben."
+            return
+        }
+        webAddressInput.setText(url)
+        val current = activeWebView
+        if (current != null) {
+            current.loadUrl(url)
+            return
+        }
+        startBrowser(url)
+    }
+
+    private fun normalizeWebAddress(input: String): String? {
+        val value = input.trim()
+        if (value.isEmpty()) return null
+        val lower = value.lowercase(Locale.ROOT)
+        if (lower.startsWith("http://") || (lower.contains("://") && !lower.startsWith("https://"))) return null
+        val url = when {
+            lower.startsWith("https://") -> value
+            value.any(Char::isWhitespace) || '.' !in value ->
+                Uri.parse("https://duckduckgo.com/").buildUpon().appendQueryParameter("q", value).build().toString()
+            else -> "https://$value"
+        }
+        val parsed = Uri.parse(url)
+        return url.takeIf { parsed.scheme.equals("https", ignoreCase = true) && !parsed.host.isNullOrBlank() }
+    }
+
+    private fun startBrowser(url: String) {
+        stopMediaPlayback(restoreSpatialPresentation = false)
+        stopBrowser(restoreSpatialPresentation = false)
+        val display = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+            .firstOrNull { it.displayId != Display.DEFAULT_DISPLAY && (it.flags and Display.FLAG_PRESENTATION) != 0 }
+        if (display != null) {
+            closePresentation()
+            val presentation = RokidBrowserPresentation(
+                this,
+                display,
+                url,
+                onAddressChanged = { address -> webAddressInput.setText(address) },
+                onStatusChanged = { status -> webStatusText.text = status }
+            )
+            try {
+                presentation.show()
+                browserPresentation = presentation
+                activeWebView = presentation.webView
+                webStatusText.text = "Öffne Webseite auf ${display.name.ifBlank { "der externen Anzeige" }} …"
+            } catch (_: WindowManager.InvalidDisplayException) {
+                presentation.releaseWebView()
+                presentation.dismiss()
+                showPhoneBrowser(url)
+            }
+            return
+        }
+        showPhoneBrowser(url)
+    }
+
+    private fun showPhoneBrowser(url: String) {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(8, 13, 19))
+            setPadding(dp(10), dp(12), dp(10), dp(10))
+        }
+        val addressRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val address = EditText(this).apply {
+            singleLine = true
+            hint = "HTTPS-Adresse oder Suche"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setText(url)
+            setOnEditorActionListener { view, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_GO) { openWebAddress(view.text.toString()); true } else false
+            }
+        }
+        phoneBrowserAddressInput = address
+        addressRow.addView(address, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(6) })
+        addressRow.addView(button("Öffnen") { openWebAddress(address.text.toString()) }, LinearLayout.LayoutParams(dp(92), dp(52)))
+        root.addView(addressRow)
+
+        val webView = WebView(this)
+        configureWebView(webView) { changed ->
+            address.setText(changed)
+            webAddressInput.setText(changed)
+        }
+        val navigation = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        navigation.addView(button("Zurück") { if (webView.canGoBack()) webView.goBack() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
+        navigation.addView(button("Neu laden") { webView.reload() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4); marginEnd = dp(4) })
+        navigation.addView(button("Schließen") { stopBrowser() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
+        root.addView(navigation)
+        root.addView(webView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+        dialog.setContentView(root)
+        dialog.setOnDismissListener {
+            if (browserDialog === dialog) {
+                webView.stopLoading()
+                webView.destroy()
+                browserDialog = null
+                phoneBrowserAddressInput = null
+                activeWebView = null
+                webStatusText.text = "Browser geschlossen."
+            }
+        }
+        browserDialog = dialog
+        activeWebView = webView
+        dialog.show()
+        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        webView.loadUrl(url)
+    }
+
+    private fun configureWebView(webView: WebView, onAddressChanged: (String) -> Unit) {
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
+        }
+        webView.webChromeClient = WebChromeClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest): Boolean =
+                !request.url.scheme.equals("https", ignoreCase = true)
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                url?.let {
+                    onAddressChanged(it)
+                    webStatusText.text = "Lade Webseite …"
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                webStatusText.text = "Webseite geladen."
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true) webStatusText.text = "Webseite konnte nicht geladen werden."
+            }
+        }
+    }
+
+    private fun stopBrowser(restoreSpatialPresentation: Boolean = true) {
+        val hadExternalPresentation = browserPresentation != null
+        browserPresentation?.releaseWebView()
+        browserPresentation?.dismiss()
+        browserPresentation = null
+        if (hadExternalPresentation) activeWebView = null
+        browserDialog?.dismiss()
+        browserDialog = null
+        activeWebView?.stopLoading()
+        activeWebView?.destroy()
+        activeWebView = null
+        phoneBrowserAddressInput = null
+        if (::webStatusText.isInitialized) webStatusText.text = "Browser geschlossen."
         if (restoreSpatialPresentation && hadExternalPresentation && !isFinishing) {
             refreshDisplays(openWhenFound = true)
         }
