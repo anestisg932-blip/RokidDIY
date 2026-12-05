@@ -131,7 +131,8 @@ internal class Max2OrientationFilter {
         var calibrationCompleted = false
         if (explicitCalibrationActive && calibrationStationary) {
             gyroBias += gyroResidual * smoothingAlpha(dt, EXPLICIT_BIAS_TIME_CONSTANT_SECONDS)
-            calibrationRemainingSeconds = (calibrationRemainingSeconds - dt).coerceAtLeast(0f)
+            val remaining = calibrationRemainingSeconds - dt
+            calibrationRemainingSeconds = if (remaining <= CALIBRATION_COMPLETION_EPSILON_SECONDS) 0f else remaining
             calibrationCompleted = calibrationRemainingSeconds == 0f
         } else if (calibrationRemainingSeconds == 0f && stationarySeconds >= STATIONARY_DWELL_SECONDS) {
             gyroBias += gyroResidual * smoothingAlpha(dt, PASSIVE_BIAS_TIME_CONSTANT_SECONDS)
@@ -247,6 +248,7 @@ internal class Max2OrientationFilter {
         private const val PASSIVE_BIAS_TIME_CONSTANT_SECONDS = 20f
         private const val ACCELERATION_CORRECTION_GAIN = 1f
         private const val CALIBRATION_SECONDS = 6f
+        private const val CALIBRATION_COMPLETION_EPSILON_SECONDS = 0.001f
         private const val MIN_ANGULAR_RATE = 1e-6f
         private const val MIN_SAMPLE_INTERVAL_SECONDS = 0.0001f
         private const val MAX_SAMPLE_INTERVAL_SECONDS = 0.1f
