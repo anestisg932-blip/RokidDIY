@@ -44,7 +44,7 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
     private val modeLock = Any()
     private var displayModeBeforeSbs: Int? = null
     @Volatile private var readerThread: Thread? = null
-    @Volatile var calibrationStatus: GyroCalibrationState = GyroCalibrationState(false, 0, false)
+    @Volatile internal var calibrationStatus: GyroCalibrationState = GyroCalibrationState(false, 0, false)
         private set
 
     @Volatile
