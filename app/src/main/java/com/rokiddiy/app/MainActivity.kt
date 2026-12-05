@@ -209,7 +209,7 @@ class MainActivity : Activity() {
             verticalParams(bottom = 8)
         )
         webAddressInput = EditText(this).apply {
-            singleLine = true
+            isSingleLine = true
             hint = "Adresse oder Suchbegriff"
             setTextColor(WHITE)
             setHintTextColor(MUTED)
@@ -459,7 +459,7 @@ class MainActivity : Activity() {
         if (lower.startsWith("http://") || (lower.contains("://") && !lower.startsWith("https://"))) return null
         val url = when {
             lower.startsWith("https://") -> value
-            value.any(Char::isWhitespace) || '.' !in value ->
+            value.any { it.isWhitespace() } || '.' !in value ->
                 Uri.parse("https://duckduckgo.com/").buildUpon().appendQueryParameter("q", value).build().toString()
             else -> "https://$value"
         }
@@ -504,7 +504,7 @@ class MainActivity : Activity() {
         }
         val addressRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val address = EditText(this).apply {
-            singleLine = true
+            isSingleLine = true
             hint = "HTTPS-Adresse oder Suche"
             setTextColor(Color.WHITE)
             setHintTextColor(Color.LTGRAY)
