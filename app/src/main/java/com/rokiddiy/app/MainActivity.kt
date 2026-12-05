@@ -1,11 +1,14 @@
 package com.rokiddiy.app
 
 import android.app.Activity
+import android.app.Dialog
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -19,6 +22,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.VideoView
 import java.util.Locale
 
 class MainActivity : Activity() {
@@ -32,6 +36,8 @@ class MainActivity : Activity() {
     private lateinit var stereoPreviewButton: Button
     private lateinit var glassesModeButton: Button
     private lateinit var glassesModeStatusText: TextView
+    private lateinit var mediaStatusText: TextView
+    private lateinit var mediaPlaybackButton: Button
     private lateinit var phonePoseTracker: PhonePoseTracker
     private lateinit var max2PoseTracker: Max2UsbPoseTracker
 
@@ -42,6 +48,10 @@ class MainActivity : Activity() {
     private var stereoPreviewEnabled = false
     private var glassesSbsModeActive = false
     private var pendingGlassesSbsMode: Boolean? = null
+    private var selectedVideoUri: Uri? = null
+    private var activeVideoView: VideoView? = null
+    private var mediaDialog: Dialog? = null
+    private var mediaPresentation: RokidVideoPresentation? = null
     private var activePoseSource: HeadPoseSource? = null
     private var motionSourceLabel = "Handy-Sensor"
     private var currentPose = HeadPose()
@@ -80,6 +90,7 @@ class MainActivity : Activity() {
         phonePoseTracker.stop()
         clearGlassesModeState()
         activePoseSource = null
+        stopMediaPlayback(restoreSpatialPresentation = false)
         closePresentation()
         super.onStop()
     }
@@ -121,7 +132,7 @@ class MainActivity : Activity() {
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
         content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.4 · Räumliche Flächen und SBS-Vorschau", 16f, MUTED),
+            text("v0.5 · Räumliche Flächen, SBS und Medien", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -160,6 +171,22 @@ class MainActivity : Activity() {
         glassesModeStatusText = text("Zum Umschalten muss die Max 2 verbunden sein.", 13f, MUTED)
         motionCard.addView(glassesModeStatusText, verticalParams(top = 4))
         content.addView(motionCard, verticalParams(bottom = 18))
+
+        val mediaCard = card()
+        mediaCard.addView(text("LOKALE MEDIEN", 12f, MINT, bold = true), verticalParams(bottom = 8))
+        mediaCard.addView(
+            text("Wähle ein Video vom Handy. Mit externer Anzeige läuft es dort; ohne Brille öffnet sich die Vorschau auf dem Handy. Das Video ist zunächst Vollbild ohne 3DoF-Verankerung. Für 3D muss die Datei bereits Half-SBS oder Full-SBS enthalten.", 14f, MUTED),
+            verticalParams(bottom = 10)
+        )
+        mediaStatusText = text("Noch kein Video ausgewählt.", 14f, WHITE)
+        mediaCard.addView(mediaStatusText, verticalParams(bottom = 8))
+        mediaCard.addView(button("Video auswählen") { pickVideo() }, verticalParams())
+        val mediaActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        mediaPlaybackButton = button("Abspielen") { toggleVideoPlayback() }
+        mediaActions.addView(mediaPlaybackButton, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginEnd = dp(7) })
+        mediaActions.addView(button("Wiedergabe stoppen") { stopMediaPlayback() }, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginStart = dp(7) })
+        mediaCard.addView(mediaActions, verticalParams(top = 8))
+        content.addView(mediaCard, verticalParams(bottom = 18))
 
         val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actionRow.addView(
@@ -200,7 +227,13 @@ class MainActivity : Activity() {
             .filter { it.displayId != Display.DEFAULT_DISPLAY && (it.flags and Display.FLAG_PRESENTATION) != 0 }
             .sortedBy { it.displayId }
 
+        val mediaTargetId = mediaPresentation?.targetDisplayId
+        if (mediaTargetId != null && displays.none { it.displayId == mediaTargetId }) {
+            stopMediaPlayback(restoreSpatialPresentation = false)
+        }
+
         if (displays.isEmpty()) {
+            if (mediaPresentation != null) stopMediaPlayback(restoreSpatialPresentation = false)
             statusText.text = "Kein Präsentationsdisplay erkannt"
             displayListText.text = "Verbinde die Brille per USB-C (DisplayPort) und tippe auf „Erneut suchen“."
             closePresentation()
@@ -217,10 +250,137 @@ class MainActivity : Activity() {
 
         val currentStillAvailable = displays.any { it.displayId == activeDisplayId }
         if (!currentStillAvailable) closePresentation()
+        if (mediaPresentation != null) {
+            statusText.text = "Video läuft auf der externen Anzeige"
+            updatePresentationText()
+            return
+        }
         if (openWhenFound && (activePresentation == null || !activePresentation!!.isShowing)) {
             showPresentation(displays.first())
         }
         updatePresentationText()
+    }
+
+    private fun pickVideo() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "video/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(intent, REQUEST_PICK_VIDEO)
+    }
+
+    @Deprecated("Use the document picker result API when AndroidX Activity is added")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_PICK_VIDEO || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        selectedVideoUri = uri
+        startMediaPlayback(uri)
+    }
+
+    private fun startMediaPlayback(uri: Uri) {
+        stopMediaPlayback(restoreSpatialPresentation = false)
+        val display = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+            .firstOrNull { it.displayId != Display.DEFAULT_DISPLAY && (it.flags and Display.FLAG_PRESENTATION) != 0 }
+        if (display != null) {
+            closePresentation()
+            val presentation = RokidVideoPresentation(
+                this,
+                display,
+                uri,
+                onPrepared = {
+                    mediaStatusText.text = "Video läuft auf ${display.name.ifBlank { "der externen Anzeige" }}."
+                    mediaPlaybackButton.text = "Pause"
+                },
+                onCompleted = { mediaStatusText.text = "Video beendet."; mediaPlaybackButton.text = "Abspielen" },
+                onError = { message -> mediaStatusText.text = message; mediaPlaybackButton.text = "Abspielen" }
+            )
+            try {
+                presentation.show()
+                mediaPresentation = presentation
+                activeVideoView = presentation.videoView
+                mediaStatusText.text = "Öffne Video auf ${display.name.ifBlank { "der externen Anzeige" }} …"
+            } catch (_: WindowManager.InvalidDisplayException) {
+                presentation.dismiss()
+                mediaStatusText.text = "Das externe Display wurde getrennt. Das Video öffnet sich auf dem Handy."
+                showPhoneVideo(uri)
+            }
+            return
+        }
+        showPhoneVideo(uri)
+    }
+
+    private fun showPhoneVideo(uri: Uri) {
+        val videoView = VideoView(this)
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        dialog.setContentView(videoView)
+        val controller = android.widget.MediaController(this)
+        controller.setAnchorView(videoView)
+        videoView.setMediaController(controller)
+        videoView.setOnPreparedListener { player ->
+            player.start()
+            mediaStatusText.text = "Video läuft auf dem Handy."
+            mediaPlaybackButton.text = "Pause"
+        }
+        videoView.setOnCompletionListener {
+            mediaStatusText.text = "Video beendet."
+            mediaPlaybackButton.text = "Abspielen"
+        }
+        videoView.setOnErrorListener { _, _, _ ->
+            mediaStatusText.text = "Android kann dieses Videoformat nicht wiedergeben."
+            mediaPlaybackButton.text = "Abspielen"
+            true
+        }
+        videoView.setVideoURI(uri)
+        dialog.setOnDismissListener {
+            if (mediaDialog === dialog) {
+                videoView.stopPlayback()
+                mediaDialog = null
+                activeVideoView = null
+                mediaStatusText.text = "Videovorschau geschlossen."
+                mediaPlaybackButton.text = "Abspielen"
+            }
+        }
+        mediaDialog = dialog
+        activeVideoView = videoView
+        dialog.show()
+        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        mediaStatusText.text = "Öffne Video auf dem Handy …"
+    }
+
+    private fun toggleVideoPlayback() {
+        val video = activeVideoView
+        if (video == null) {
+            val uri = selectedVideoUri
+            if (uri != null) startMediaPlayback(uri) else mediaStatusText.text = "Wähle zuerst ein Video aus."
+            return
+        }
+        if (video.isPlaying) {
+            video.pause()
+            mediaPlaybackButton.text = "Abspielen"
+            mediaStatusText.text = "Video pausiert."
+        } else {
+            video.start()
+            mediaPlaybackButton.text = "Pause"
+            mediaStatusText.text = "Video läuft."
+        }
+    }
+
+    private fun stopMediaPlayback(restoreSpatialPresentation: Boolean = true) {
+        val hadExternalPresentation = mediaPresentation != null
+        activeVideoView?.stopPlayback()
+        mediaPresentation?.dismiss()
+        mediaPresentation = null
+        mediaDialog?.dismiss()
+        mediaDialog = null
+        activeVideoView = null
+        if (::mediaPlaybackButton.isInitialized) mediaPlaybackButton.text = "Abspielen"
+        if (::mediaStatusText.isInitialized) mediaStatusText.text = "Wiedergabe gestoppt."
+        if (restoreSpatialPresentation && hadExternalPresentation && !isFinishing) {
+            refreshDisplays(openWhenFound = true)
+        }
     }
 
     private fun showPresentation(display: Display) {
@@ -455,6 +615,7 @@ class MainActivity : Activity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val REQUEST_PICK_VIDEO = 4205
         private val WHITE = Color.rgb(240, 245, 249)
         private val MUTED = Color.rgb(166, 181, 193)
         private val MINT = Color.rgb(116, 224, 195)
