@@ -46,7 +46,7 @@ class RokidVideoPresentation(
             }
         }
 
-        videoView = VideoView(context)
+        videoView = VideoView(this)
         videoView.setOnPreparedListener { player ->
             player.start()
             onPrepared()

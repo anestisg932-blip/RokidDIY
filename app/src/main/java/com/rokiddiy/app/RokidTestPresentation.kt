@@ -34,9 +34,9 @@ class RokidTestPresentation(context: Context, display: Display) :
             }
         }
 
-        stageView = SpatialStageView(context)
+        stageView = SpatialStageView(this)
         setContentView(
-            FrameLayout(context).apply {
+            FrameLayout(this).apply {
                 addView(stageView, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             },
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
