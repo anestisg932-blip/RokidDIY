@@ -18,6 +18,7 @@ import android.text.InputType
 import android.view.Display
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -49,6 +50,8 @@ class MainActivity : Activity() {
     private lateinit var mediaPlaybackButton: Button
     private lateinit var webAddressInput: EditText
     private lateinit var webStatusText: TextView
+    private lateinit var browserSnapshotButton: Button
+    private lateinit var embeddedBrowserView: WebView
     private lateinit var phonePoseTracker: PhonePoseTracker
     private lateinit var max2PoseTracker: Max2UsbPoseTracker
 
@@ -63,11 +66,17 @@ class MainActivity : Activity() {
     private var activeVideoView: VideoView? = null
     private var mediaDialog: Dialog? = null
     private var mediaPresentation: RokidVideoPresentation? = null
-    private var activeWebView: WebView? = null
-    private var browserDialog: Dialog? = null
-    private var browserPresentation: RokidBrowserPresentation? = null
-    private var phoneBrowserAddressInput: EditText? = null
     private var browserPanelBitmap: Bitmap? = null
+    private var browserOpen = false
+    private var browserSpatialPreviewEnabled = false
+    private val browserSnapshotHandler = Handler(Looper.getMainLooper())
+    private val browserSnapshotRunnable = object : Runnable {
+        override fun run() {
+            if (!browserOpen || !browserSpatialPreviewEnabled || !::embeddedBrowserView.isInitialized) return
+            updateBrowserSpatialSnapshot()
+            browserSnapshotHandler.postDelayed(this, BROWSER_REFRESH_INTERVAL_MS)
+        }
+    }
     private var activePoseSource: HeadPoseSource? = null
     private var motionSourceLabel = "Handy-Sensor"
     private var currentPose = HeadPose()
@@ -94,6 +103,10 @@ class MainActivity : Activity() {
             listenerRegistered = true
         }
         if (motionEnabled && activePoseSource?.isRunning != true) startMotionTracking()
+        if (browserOpen && ::embeddedBrowserView.isInitialized) {
+            embeddedBrowserView.onResume()
+            if (browserSpatialPreviewEnabled) startBrowserSpatialPreview()
+        }
         refreshDisplays(openWhenFound = true)
     }
 
@@ -106,8 +119,9 @@ class MainActivity : Activity() {
         phonePoseTracker.stop()
         clearGlassesModeState()
         activePoseSource = null
+        browserSnapshotHandler.removeCallbacks(browserSnapshotRunnable)
+        if (::embeddedBrowserView.isInitialized) embeddedBrowserView.onPause()
         stopMediaPlayback(restoreSpatialPresentation = false)
-        stopBrowser(restoreSpatialPresentation = false)
         closePresentation()
         super.onStop()
     }
@@ -149,7 +163,7 @@ class MainActivity : Activity() {
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
         content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.7 · 3DoF, SBS, Browser und Medien", 16f, MUTED),
+            text("v0.8 · 3DoF, SBS, Browser und Medien", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -208,7 +222,7 @@ class MainActivity : Activity() {
         val browserCard = card()
         browserCard.addView(text("BROWSER", 12f, MINT, bold = true), verticalParams(bottom = 8))
         browserCard.addView(
-            text("Öffnet normale HTTPS-Webseiten im RokidDIY-Browser. VR-WebXR, DRM-Streaming und ein frei schwebendes 3DoF-Browserfenster sind noch nicht enthalten.", 14f, MUTED),
+            text("Öffnet HTTPS-Webseiten im Handy-Browser. Wenn die Raumvorschau an ist, wird der Seiteninhalt ungefähr zweimal pro Sekunde auf der 3DoF-Fläche aktualisiert. VR-WebXR und DRM-Streaming sind nicht enthalten.", 14f, MUTED),
             verticalParams(bottom = 8)
         )
         webAddressInput = EditText(this).apply {
@@ -227,16 +241,22 @@ class MainActivity : Activity() {
         browserOpenRow.addView(button("Webseite öffnen") { openWebAddress() }, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginEnd = dp(7) })
         browserOpenRow.addView(button("Browser schließen") { stopBrowser() }, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginStart = dp(7) })
         browserCard.addView(browserOpenRow, verticalParams(top = 6))
-        browserCard.addView(
-            button("Webseite als räumliche Momentaufnahme übernehmen") { captureWebPageAsSpatialCard() },
-            verticalParams(top = 6)
-        )
+        browserSnapshotButton = button("3DoF-Webseitenfläche starten") { toggleBrowserSpatialPreview() }
+        browserCard.addView(browserSnapshotButton, verticalParams(top = 6))
         val browserNavRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        browserNavRow.addView(button("Zurück") { activeWebView?.takeIf { it.canGoBack() }?.goBack() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(7) })
-        browserNavRow.addView(button("Neu laden") { activeWebView?.reload() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(7) })
+        browserNavRow.addView(button("Zurück") { if (::embeddedBrowserView.isInitialized && embeddedBrowserView.canGoBack()) embeddedBrowserView.goBack() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(7) })
+        browserNavRow.addView(button("Neu laden") { if (::embeddedBrowserView.isInitialized) embeddedBrowserView.reload() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(7) })
         browserCard.addView(browserNavRow, verticalParams(top = 4))
         webStatusText = text("Noch keine Webseite geöffnet.", 13f, MUTED)
         browserCard.addView(webStatusText, verticalParams(top = 5))
+        embeddedBrowserView = WebView(this).apply {
+            visibility = View.GONE
+            configureWebView(this) { address -> webAddressInput.setText(address) }
+        }
+        browserCard.addView(
+            embeddedBrowserView,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(320)).apply { topMargin = dp(8) }
+        )
         content.addView(browserCard, verticalParams(bottom = 18))
 
         val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -282,10 +302,6 @@ class MainActivity : Activity() {
         if (mediaTargetId != null && displays.none { it.displayId == mediaTargetId }) {
             stopMediaPlayback(restoreSpatialPresentation = false)
         }
-        val browserTargetId = browserPresentation?.targetDisplayId
-        if (browserTargetId != null && displays.none { it.displayId == browserTargetId }) {
-            stopBrowser(restoreSpatialPresentation = false)
-        }
 
         if (displays.isEmpty()) {
             if (mediaPresentation != null) stopMediaPlayback(restoreSpatialPresentation = false)
@@ -307,11 +323,6 @@ class MainActivity : Activity() {
         if (!currentStillAvailable) closePresentation()
         if (mediaPresentation != null) {
             statusText.text = "Video läuft auf der externen Anzeige"
-            updatePresentationText()
-            return
-        }
-        if (browserPresentation != null) {
-            statusText.text = "Browser läuft auf der externen Anzeige"
             updatePresentationText()
             return
         }
@@ -342,7 +353,7 @@ class MainActivity : Activity() {
 
     private fun startMediaPlayback(uri: Uri) {
         stopMediaPlayback(restoreSpatialPresentation = false)
-        stopBrowser(restoreSpatialPresentation = false)
+        stopBrowser()
         val display = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
             .firstOrNull { it.displayId != Display.DEFAULT_DISPLAY && (it.flags and Display.FLAG_PRESENTATION) != 0 }
         if (display != null) {
@@ -451,12 +462,13 @@ class MainActivity : Activity() {
             return
         }
         webAddressInput.setText(url)
-        val current = activeWebView
-        if (current != null) {
-            current.loadUrl(url)
-            return
-        }
-        startBrowser(url)
+        stopMediaPlayback(restoreSpatialPresentation = false)
+        embeddedBrowserView.visibility = View.VISIBLE
+        browserOpen = true
+        embeddedBrowserView.onResume()
+        embeddedBrowserView.loadUrl(url)
+        webStatusText.text = "Öffne Webseite …"
+        if (browserSpatialPreviewEnabled) startBrowserSpatialPreview()
     }
 
     private fun normalizeWebAddress(input: String): String? {
@@ -472,91 +484,6 @@ class MainActivity : Activity() {
         }
         val parsed = Uri.parse(url)
         return url.takeIf { parsed.scheme.equals("https", ignoreCase = true) && !parsed.host.isNullOrBlank() }
-    }
-
-    private fun startBrowser(url: String) {
-        stopMediaPlayback(restoreSpatialPresentation = false)
-        stopBrowser(restoreSpatialPresentation = false)
-        val display = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
-            .firstOrNull { it.displayId != Display.DEFAULT_DISPLAY && (it.flags and Display.FLAG_PRESENTATION) != 0 }
-        if (display != null) {
-            closePresentation()
-            val presentation = RokidBrowserPresentation(
-                this,
-                display,
-                url,
-                onAddressChanged = { address -> webAddressInput.setText(address) },
-                onStatusChanged = { status -> webStatusText.text = status }
-            )
-            try {
-                presentation.show()
-                browserPresentation = presentation
-                activeWebView = presentation.webView
-                webStatusText.text = "Öffne Webseite auf ${display.name.ifBlank { "der externen Anzeige" }} …"
-            } catch (_: WindowManager.InvalidDisplayException) {
-                presentation.releaseWebView()
-                presentation.dismiss()
-                showPhoneBrowser(url)
-            }
-            return
-        }
-        showPhoneBrowser(url)
-    }
-
-    private fun showPhoneBrowser(url: String) {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(8, 13, 19))
-            setPadding(dp(10), dp(12), dp(10), dp(10))
-        }
-        val addressRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val address = EditText(this).apply {
-            isSingleLine = true
-            hint = "HTTPS-Adresse oder Suche"
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.LTGRAY)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            imeOptions = EditorInfo.IME_ACTION_GO
-            setText(url)
-            setOnEditorActionListener { view, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_GO) { openWebAddress(view.text.toString()); true } else false
-            }
-        }
-        phoneBrowserAddressInput = address
-        addressRow.addView(address, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(6) })
-        addressRow.addView(button("Öffnen") { openWebAddress(address.text.toString()) }, LinearLayout.LayoutParams(dp(92), dp(52)))
-        root.addView(addressRow)
-
-        val webView = WebView(this)
-        configureWebView(webView) { changed ->
-            address.setText(changed)
-            webAddressInput.setText(changed)
-        }
-        val navigation = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        navigation.addView(button("Zurück") { if (webView.canGoBack()) webView.goBack() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
-        navigation.addView(button("Neu laden") { webView.reload() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4); marginEnd = dp(4) })
-        navigation.addView(button("Raumkarte") { captureWebPageAsSpatialCard() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4); marginEnd = dp(4) })
-        navigation.addView(button("Schließen") { stopBrowser() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
-        root.addView(navigation)
-        root.addView(webView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-
-        val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
-        dialog.setContentView(root)
-        dialog.setOnDismissListener {
-            if (browserDialog === dialog) {
-                webView.stopLoading()
-                webView.destroy()
-                browserDialog = null
-                phoneBrowserAddressInput = null
-                activeWebView = null
-                webStatusText.text = "Browser geschlossen."
-            }
-        }
-        browserDialog = dialog
-        activeWebView = webView
-        dialog.show()
-        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-        webView.loadUrl(url)
     }
 
     private fun configureWebView(webView: WebView, onAddressChanged: (String) -> Unit) {
@@ -595,56 +522,87 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun captureWebPageAsSpatialCard() {
-        val source = activeWebView
-        if (source == null || source.width <= 0 || source.height <= 0) {
+    private fun toggleBrowserSpatialPreview() {
+        if (!browserOpen) {
+            webStatusText.text = "Öffne zuerst eine Webseite."
+            return
+        }
+        browserSpatialPreviewEnabled = !browserSpatialPreviewEnabled
+        browserSnapshotButton.text = if (browserSpatialPreviewEnabled) {
+            "3DoF-Webseitenfläche stoppen"
+        } else {
+            "3DoF-Webseitenfläche starten"
+        }
+        if (browserSpatialPreviewEnabled) {
+            webStatusText.text = "3DoF-Webseitenfläche wird laufend aktualisiert."
+            startBrowserSpatialPreview()
+        } else {
+            browserSnapshotHandler.removeCallbacks(browserSnapshotRunnable)
+            webStatusText.text = "3DoF-Webseitenfläche pausiert; letztes Bild bleibt stehen."
+        }
+    }
+
+    private fun startBrowserSpatialPreview() {
+        browserSnapshotHandler.removeCallbacks(browserSnapshotRunnable)
+        if (!browserOpen || !browserSpatialPreviewEnabled) return
+        updateBrowserSpatialSnapshot()
+        browserSnapshotHandler.postDelayed(browserSnapshotRunnable, BROWSER_REFRESH_INTERVAL_MS)
+    }
+
+    private fun updateBrowserSpatialSnapshot() {
+        val source = embeddedBrowserView
+        if (source.width <= 0 || source.height <= 0) {
             webStatusText.text = "Öffne zuerst eine Webseite, bevor du sie als Raumkarte übernimmst."
             return
         }
 
-        val width = BROWSER_PANEL_WIDTH
-        val height = BROWSER_PANEL_HEIGHT
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap = browserPanelBitmap ?: Bitmap.createBitmap(
+            BROWSER_PANEL_WIDTH,
+            BROWSER_PANEL_HEIGHT,
+            Bitmap.Config.ARGB_8888
+        ).also { browserPanelBitmap = it }
         try {
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.rgb(12, 21, 32))
-            val scale = minOf(width.toFloat() / source.width, height.toFloat() / source.height)
-            val left = (width - source.width * scale) / 2f
-            val top = (height - source.height * scale) / 2f
+            val scale = minOf(
+                BROWSER_PANEL_WIDTH.toFloat() / source.width,
+                BROWSER_PANEL_HEIGHT.toFloat() / source.height
+            )
+            val left = (BROWSER_PANEL_WIDTH - source.width * scale) / 2f
+            val top = (BROWSER_PANEL_HEIGHT - source.height * scale) / 2f
             canvas.translate(left, top)
             canvas.scale(scale, scale)
             source.draw(canvas)
         } catch (_: RuntimeException) {
-            bitmap.recycle()
-            webStatusText.text = "Die Webseite konnte nicht als Momentaufnahme gezeichnet werden."
+            webStatusText.text = "Android konnte den Browserinhalt gerade nicht abbilden."
             return
         }
 
-        val previous = browserPanelBitmap
-        browserPanelBitmap = bitmap
         motionStageView.setPanelBitmap(BROWSER_PANEL_INDEX, bitmap)
         activePresentation?.setPanelBitmap(BROWSER_PANEL_INDEX, bitmap)
-        previous?.recycle()
-        stopBrowser(restoreSpatialPresentation = true)
-        webStatusText.text = "Webseite als räumliche Momentaufnahme übernommen."
     }
 
-    private fun stopBrowser(restoreSpatialPresentation: Boolean = true) {
-        val hadExternalPresentation = browserPresentation != null
-        browserPresentation?.releaseWebView()
-        browserPresentation?.dismiss()
-        browserPresentation = null
-        if (hadExternalPresentation) activeWebView = null
-        browserDialog?.dismiss()
-        browserDialog = null
-        activeWebView?.stopLoading()
-        activeWebView?.destroy()
-        activeWebView = null
-        phoneBrowserAddressInput = null
-        if (::webStatusText.isInitialized) webStatusText.text = "Browser geschlossen."
-        if (restoreSpatialPresentation && hadExternalPresentation && !isFinishing) {
-            refreshDisplays(openWhenFound = true)
+    private fun stopBrowser() {
+        browserSnapshotHandler.removeCallbacks(browserSnapshotRunnable)
+        browserSpatialPreviewEnabled = false
+        browserOpen = false
+        if (::embeddedBrowserView.isInitialized) {
+            embeddedBrowserView.stopLoading()
+            embeddedBrowserView.visibility = View.GONE
         }
+        if (::browserSnapshotButton.isInitialized) browserSnapshotButton.text = "3DoF-Webseitenfläche starten"
+        if (::webStatusText.isInitialized) webStatusText.text = "Browser geschlossen."
+    }
+
+    override fun onDestroy() {
+        browserSnapshotHandler.removeCallbacksAndMessages(null)
+        if (::embeddedBrowserView.isInitialized) {
+            (embeddedBrowserView.parent as? ViewGroup)?.removeView(embeddedBrowserView)
+            embeddedBrowserView.destroy()
+        }
+        browserPanelBitmap?.recycle()
+        browserPanelBitmap = null
+        super.onDestroy()
     }
 
     private fun showPresentation(display: Display) {
@@ -654,7 +612,7 @@ class MainActivity : Activity() {
             presentation.show()
             presentation.setPose(currentPose)
             presentation.setStereoPreview(stereoPreviewEnabled)
-        browserPanelBitmap?.let { presentation.setPanelBitmap(BROWSER_PANEL_INDEX, it) }
+            browserPanelBitmap?.let { presentation.setPanelBitmap(BROWSER_PANEL_INDEX, it) }
             activePresentation = presentation
             activeDisplayId = display.displayId
             presentationText.text = "Testfläche läuft auf ${display.name.ifBlank { "Display ${display.displayId}" }}."
@@ -884,6 +842,7 @@ class MainActivity : Activity() {
         private const val BROWSER_PANEL_INDEX = 1
         private const val BROWSER_PANEL_WIDTH = 640
         private const val BROWSER_PANEL_HEIGHT = 420
+        private const val BROWSER_REFRESH_INTERVAL_MS = 500L
         private val WHITE = Color.rgb(240, 245, 249)
         private val MUTED = Color.rgb(166, 181, 193)
         private val MINT = Color.rgb(116, 224, 195)
