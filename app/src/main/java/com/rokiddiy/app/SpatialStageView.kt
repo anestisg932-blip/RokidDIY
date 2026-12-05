@@ -51,6 +51,12 @@ class SpatialStageView(context: Context) : View(context) {
         postInvalidateOnAnimation()
     }
 
+    fun setPanelBitmap(panelIndex: Int, bitmap: Bitmap) {
+        if (panelIndex !in panelSurfaces.indices) return
+        panelSurfaces[panelIndex].bitmap = bitmap
+        postInvalidateOnAnimation()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
@@ -217,7 +223,7 @@ class SpatialStageView(context: Context) : View(context) {
     private fun signed(value: Float): String = String.format(java.util.Locale.US, "%+.0f", value)
 
     private data class PanelSurface(
-        val bitmap: Bitmap,
+        var bitmap: Bitmap,
         val centerX: Float,
         val centerZ: Float,
         val yawDegrees: Float,

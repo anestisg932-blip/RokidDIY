@@ -2,6 +2,7 @@ package com.rokiddiy.app
 
 import android.app.Presentation
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.view.Display
@@ -49,5 +50,9 @@ class RokidTestPresentation(context: Context, display: Display) :
 
     fun setStereoPreview(enabled: Boolean) {
         if (::stageView.isInitialized) stageView.setStereoPreview(enabled)
+    }
+
+    fun setPanelBitmap(panelIndex: Int, bitmap: Bitmap) {
+        if (::stageView.isInitialized) stageView.setPanelBitmap(panelIndex, bitmap)
     }
 }

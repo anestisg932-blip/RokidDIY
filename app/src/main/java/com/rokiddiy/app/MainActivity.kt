@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -65,6 +67,7 @@ class MainActivity : Activity() {
     private var browserDialog: Dialog? = null
     private var browserPresentation: RokidBrowserPresentation? = null
     private var phoneBrowserAddressInput: EditText? = null
+    private var browserPanelBitmap: Bitmap? = null
     private var activePoseSource: HeadPoseSource? = null
     private var motionSourceLabel = "Handy-Sensor"
     private var currentPose = HeadPose()
@@ -146,7 +149,7 @@ class MainActivity : Activity() {
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
         content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.5 · Räumliche Flächen, SBS und Medien", 16f, MUTED),
+            text("v0.7 · 3DoF, SBS, Browser und Medien", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -224,6 +227,10 @@ class MainActivity : Activity() {
         browserOpenRow.addView(button("Webseite öffnen") { openWebAddress() }, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginEnd = dp(7) })
         browserOpenRow.addView(button("Browser schließen") { stopBrowser() }, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginStart = dp(7) })
         browserCard.addView(browserOpenRow, verticalParams(top = 6))
+        browserCard.addView(
+            button("Webseite als räumliche Momentaufnahme übernehmen") { captureWebPageAsSpatialCard() },
+            verticalParams(top = 6)
+        )
         val browserNavRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         browserNavRow.addView(button("Zurück") { activeWebView?.takeIf { it.canGoBack() }?.goBack() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(7) })
         browserNavRow.addView(button("Neu laden") { activeWebView?.reload() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(7) })
@@ -528,6 +535,7 @@ class MainActivity : Activity() {
         val navigation = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         navigation.addView(button("Zurück") { if (webView.canGoBack()) webView.goBack() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
         navigation.addView(button("Neu laden") { webView.reload() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4); marginEnd = dp(4) })
+        navigation.addView(button("Raumkarte") { captureWebPageAsSpatialCard() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4); marginEnd = dp(4) })
         navigation.addView(button("Schließen") { stopBrowser() }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4) })
         root.addView(navigation)
         root.addView(webView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -587,6 +595,40 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun captureWebPageAsSpatialCard() {
+        val source = activeWebView
+        if (source == null || source.width <= 0 || source.height <= 0) {
+            webStatusText.text = "Öffne zuerst eine Webseite, bevor du sie als Raumkarte übernimmst."
+            return
+        }
+
+        val width = BROWSER_PANEL_WIDTH
+        val height = BROWSER_PANEL_HEIGHT
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.rgb(12, 21, 32))
+            val scale = minOf(width.toFloat() / source.width, height.toFloat() / source.height)
+            val left = (width - source.width * scale) / 2f
+            val top = (height - source.height * scale) / 2f
+            canvas.translate(left, top)
+            canvas.scale(scale, scale)
+            source.draw(canvas)
+        } catch (_: RuntimeException) {
+            bitmap.recycle()
+            webStatusText.text = "Die Webseite konnte nicht als Momentaufnahme gezeichnet werden."
+            return
+        }
+
+        val previous = browserPanelBitmap
+        browserPanelBitmap = bitmap
+        motionStageView.setPanelBitmap(BROWSER_PANEL_INDEX, bitmap)
+        activePresentation?.setPanelBitmap(BROWSER_PANEL_INDEX, bitmap)
+        previous?.recycle()
+        stopBrowser(restoreSpatialPresentation = true)
+        webStatusText.text = "Webseite als räumliche Momentaufnahme übernommen."
+    }
+
     private fun stopBrowser(restoreSpatialPresentation: Boolean = true) {
         val hadExternalPresentation = browserPresentation != null
         browserPresentation?.releaseWebView()
@@ -612,6 +654,7 @@ class MainActivity : Activity() {
             presentation.show()
             presentation.setPose(currentPose)
             presentation.setStereoPreview(stereoPreviewEnabled)
+        browserPanelBitmap?.let { presentation.setPanelBitmap(BROWSER_PANEL_INDEX, it) }
             activePresentation = presentation
             activeDisplayId = display.displayId
             presentationText.text = "Testfläche läuft auf ${display.name.ifBlank { "Display ${display.displayId}" }}."
@@ -838,6 +881,9 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_PICK_VIDEO = 4205
+        private const val BROWSER_PANEL_INDEX = 1
+        private const val BROWSER_PANEL_WIDTH = 640
+        private const val BROWSER_PANEL_HEIGHT = 420
         private val WHITE = Color.rgb(240, 245, 249)
         private val MUTED = Color.rgb(166, 181, 193)
         private val MINT = Color.rgb(116, 224, 195)
