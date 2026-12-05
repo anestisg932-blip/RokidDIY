@@ -1,15 +1,20 @@
 package com.rokiddiy.app
 
 import android.app.Activity
-import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -17,8 +22,10 @@ import android.os.Looper
 import android.text.InputType
 import android.view.Display
 import android.view.Gravity
+import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
+import android.view.TextureView
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -27,8 +34,8 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
-import android.widget.VideoView
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -48,6 +55,10 @@ class MainActivity : Activity() {
     private lateinit var glassesModeStatusText: TextView
     private lateinit var mediaStatusText: TextView
     private lateinit var mediaPlaybackButton: Button
+    private lateinit var mediaPreviewView: TextureView
+    private lateinit var mediaSeekBar: SeekBar
+    private lateinit var mediaTimeText: TextView
+    private lateinit var mediaStereoModeButton: Button
     private lateinit var webAddressInput: EditText
     private lateinit var webStatusText: TextView
     private lateinit var browserSnapshotButton: Button
@@ -63,9 +74,18 @@ class MainActivity : Activity() {
     private var glassesSbsModeActive = false
     private var pendingGlassesSbsMode: Boolean? = null
     private var selectedVideoUri: Uri? = null
-    private var activeVideoView: VideoView? = null
-    private var mediaDialog: Dialog? = null
-    private var mediaPresentation: RokidVideoPresentation? = null
+    private var pendingMediaUri: Uri? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var mediaSurface: Surface? = null
+    private var mediaPrepared = false
+    private var mediaSeekInProgress = false
+    private var mediaStereoMode = MEDIA_STEREO_2D
+    private val mediaBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var stereoPreviewBeforeMedia3d: Boolean? = null
+    private var mediaCaptureBitmap: Bitmap? = null
+    private var mediaPanelBitmap: Bitmap? = null
+    private var mediaLeftEyeBitmap: Bitmap? = null
+    private var mediaRightEyeBitmap: Bitmap? = null
     private var browserPanelBitmap: Bitmap? = null
     private var browserOpen = false
     private var browserSpatialPreviewEnabled = false
@@ -75,6 +95,16 @@ class MainActivity : Activity() {
             if (!browserOpen || !browserSpatialPreviewEnabled || !::embeddedBrowserView.isInitialized) return
             updateBrowserSpatialSnapshot()
             browserSnapshotHandler.postDelayed(this, BROWSER_REFRESH_INTERVAL_MS)
+        }
+    }
+    private val mediaFrameHandler = Handler(Looper.getMainLooper())
+    private val mediaFrameRunnable = object : Runnable {
+        override fun run() {
+            val player = mediaPlayer ?: return
+            if (!mediaPrepared) return
+            if (player.isPlaying) copyMediaFrameToSpatialPanel()
+            if (!mediaSeekInProgress) updateMediaProgress(player)
+            if (player.isPlaying) mediaFrameHandler.postDelayed(this, MEDIA_FRAME_INTERVAL_MS)
         }
     }
     private var activePoseSource: HeadPoseSource? = null
@@ -121,7 +151,7 @@ class MainActivity : Activity() {
         activePoseSource = null
         browserSnapshotHandler.removeCallbacks(browserSnapshotRunnable)
         if (::embeddedBrowserView.isInitialized) embeddedBrowserView.onPause()
-        stopMediaPlayback(restoreSpatialPresentation = false)
+        stopMediaPlayback()
         closePresentation()
         super.onStop()
     }
@@ -163,7 +193,7 @@ class MainActivity : Activity() {
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
         content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.8 · 3DoF, SBS, Browser und Medien", 16f, MUTED),
+            text("v0.9 · 3DoF, SBS, Browser und Medien", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -206,17 +236,68 @@ class MainActivity : Activity() {
         val mediaCard = card()
         mediaCard.addView(text("LOKALE MEDIEN", 12f, MINT, bold = true), verticalParams(bottom = 8))
         mediaCard.addView(
-            text("Wähle ein Video vom Handy. Mit externer Anzeige läuft es dort; ohne Brille öffnet sich die Vorschau auf dem Handy. Das Video ist zunächst Vollbild ohne 3DoF-Verankerung. Für 3D muss die Datei bereits Half-SBS oder Full-SBS enthalten.", 14f, MUTED),
+            text("Lokale Videos laufen jetzt als bewegte Karte in der 3DoF-Raumansicht. Für 3D brauchst du eine Half-SBS- oder Full-SBS-Datei; die Augenbilder werden getrennt auf die räumliche Fläche gelegt.", 14f, MUTED),
             verticalParams(bottom = 10)
         )
         mediaStatusText = text("Noch kein Video ausgewählt.", 14f, WHITE)
         mediaCard.addView(mediaStatusText, verticalParams(bottom = 8))
+        mediaPreviewView = TextureView(this).apply {
+            visibility = View.GONE
+            setOpaque(false)
+            setBackgroundColor(Color.BLACK)
+        }
+        mediaPreviewView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+                pendingMediaUri?.let { prepareSpatialVideo(it, surface) }
+            }
+
+            override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = Unit
+
+            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+
+            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                mediaFrameHandler.removeCallbacks(mediaFrameRunnable)
+                releaseMediaPlayer(releaseSurface = true)
+                return true
+            }
+        }
+        mediaCard.addView(
+            mediaPreviewView,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)).apply { bottomMargin = dp(8) }
+        )
         mediaCard.addView(button("Video auswählen") { pickVideo() }, verticalParams())
         val mediaActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         mediaPlaybackButton = button("Abspielen") { toggleVideoPlayback() }
         mediaActions.addView(mediaPlaybackButton, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginEnd = dp(7) })
         mediaActions.addView(button("Wiedergabe stoppen") { stopMediaPlayback() }, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginStart = dp(7) })
         mediaCard.addView(mediaActions, verticalParams(top = 8))
+        mediaStereoModeButton = button("Video: 2D") { cycleMediaStereoMode() }
+        mediaCard.addView(mediaStereoModeButton, verticalParams(top = 6))
+        mediaTimeText = text("00:00 / 00:00", 13f, MUTED)
+        mediaCard.addView(mediaTimeText, verticalParams(top = 6))
+        mediaSeekBar = SeekBar(this).apply {
+            isEnabled = false
+            max = 1
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        val duration = mediaPlayer?.takeIf { mediaPrepared }?.duration ?: 0
+                        mediaTimeText.text = "${formatMediaTime(progress)} / ${formatMediaTime(duration)}"
+                    }
+                }
+
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                    mediaSeekInProgress = true
+                }
+
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    val player = mediaPlayer
+                    if (mediaPrepared && player != null) player.seekTo(seekBar?.progress ?: 0)
+                    mediaSeekInProgress = false
+                }
+            })
+        }
+        mediaCard.addView(mediaSeekBar, verticalParams(top = 2))
         content.addView(mediaCard, verticalParams(bottom = 18))
 
         val browserCard = card()
@@ -298,13 +379,7 @@ class MainActivity : Activity() {
             .filter { it.displayId != Display.DEFAULT_DISPLAY && (it.flags and Display.FLAG_PRESENTATION) != 0 }
             .sortedBy { it.displayId }
 
-        val mediaTargetId = mediaPresentation?.targetDisplayId
-        if (mediaTargetId != null && displays.none { it.displayId == mediaTargetId }) {
-            stopMediaPlayback(restoreSpatialPresentation = false)
-        }
-
         if (displays.isEmpty()) {
-            if (mediaPresentation != null) stopMediaPlayback(restoreSpatialPresentation = false)
             statusText.text = "Kein Präsentationsdisplay erkannt"
             displayListText.text = "Verbinde die Brille per USB-C (DisplayPort) und tippe auf „Erneut suchen“."
             closePresentation()
@@ -321,11 +396,6 @@ class MainActivity : Activity() {
 
         val currentStillAvailable = displays.any { it.displayId == activeDisplayId }
         if (!currentStillAvailable) closePresentation()
-        if (mediaPresentation != null) {
-            statusText.text = "Video läuft auf der externen Anzeige"
-            updatePresentationText()
-            return
-        }
         if (openWhenFound && (activePresentation == null || !activePresentation!!.isShowing)) {
             showPresentation(displays.first())
         }
@@ -352,107 +422,237 @@ class MainActivity : Activity() {
     }
 
     private fun startMediaPlayback(uri: Uri) {
-        stopMediaPlayback(restoreSpatialPresentation = false)
+        stopMediaPlayback()
         stopBrowser()
-        val display = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
-            .firstOrNull { it.displayId != Display.DEFAULT_DISPLAY && (it.flags and Display.FLAG_PRESENTATION) != 0 }
-        if (display != null) {
-            closePresentation()
-            val presentation = RokidVideoPresentation(
-                this,
-                display,
-                uri,
-                onPrepared = {
-                    mediaStatusText.text = "Video läuft auf ${display.name.ifBlank { "der externen Anzeige" }}."
-                    mediaPlaybackButton.text = "Pause"
-                },
-                onCompleted = { mediaStatusText.text = "Video beendet."; mediaPlaybackButton.text = "Abspielen" },
-                onError = { message -> mediaStatusText.text = message; mediaPlaybackButton.text = "Abspielen" }
-            )
-            try {
-                presentation.show()
-                mediaPresentation = presentation
-                activeVideoView = presentation.videoView
-                mediaStatusText.text = "Öffne Video auf ${display.name.ifBlank { "der externen Anzeige" }} …"
-            } catch (_: WindowManager.InvalidDisplayException) {
-                presentation.dismiss()
-                mediaStatusText.text = "Das externe Display wurde getrennt. Das Video öffnet sich auf dem Handy."
-                showPhoneVideo(uri)
-            }
-            return
+        selectedVideoUri = uri
+        pendingMediaUri = uri
+        mediaPreviewView.visibility = View.VISIBLE
+        mediaPlaybackButton.text = "Vorbereiten …"
+        mediaStatusText.text = "Video wird für die 3DoF-Medienfläche vorbereitet …"
+        if (mediaPreviewView.isAvailable) {
+            mediaPreviewView.surfaceTexture?.let { prepareSpatialVideo(uri, it) }
         }
-        showPhoneVideo(uri)
     }
 
-    private fun showPhoneVideo(uri: Uri) {
-        val videoView = VideoView(this)
-        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-        dialog.setContentView(videoView)
-        val controller = android.widget.MediaController(this)
-        controller.setAnchorView(videoView)
-        videoView.setMediaController(controller)
-        videoView.setOnPreparedListener { player ->
-            player.start()
-            mediaStatusText.text = "Video läuft auf dem Handy."
+    private fun prepareSpatialVideo(uri: Uri, surfaceTexture: SurfaceTexture) {
+        releaseMediaPlayer()
+        val surface = mediaSurface ?: Surface(surfaceTexture).also { mediaSurface = it }
+        val player = MediaPlayer()
+        mediaPlayer = player
+        mediaPrepared = false
+        player.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                .build()
+        )
+        player.setOnPreparedListener { preparedPlayer ->
+            if (mediaPlayer !== preparedPlayer) return@setOnPreparedListener
+            pendingMediaUri = null
+            mediaPrepared = true
+            val duration = preparedPlayer.duration.coerceAtLeast(0)
+            mediaSeekBar.max = duration.coerceAtLeast(1)
+            mediaSeekBar.isEnabled = duration > 0
+            updateMediaPreviewAspectRatio(preparedPlayer.videoWidth, preparedPlayer.videoHeight)
+            preparedPlayer.start()
             mediaPlaybackButton.text = "Pause"
+            mediaStatusText.text = "Video läuft als bewegte 3DoF-Medienfläche."
+            copyMediaFrameToSpatialPanel()
+            mediaFrameHandler.removeCallbacks(mediaFrameRunnable)
+            mediaFrameHandler.postDelayed(mediaFrameRunnable, MEDIA_FRAME_INTERVAL_MS)
         }
-        videoView.setOnCompletionListener {
-            mediaStatusText.text = "Video beendet."
-            mediaPlaybackButton.text = "Abspielen"
+        player.setOnVideoSizeChangedListener { changedPlayer, videoWidth, videoHeight ->
+            if (mediaPlayer === changedPlayer) updateMediaPreviewAspectRatio(videoWidth, videoHeight)
         }
-        videoView.setOnErrorListener { _, _, _ ->
-            mediaStatusText.text = "Android kann dieses Videoformat nicht wiedergeben."
+        player.setOnCompletionListener { completedPlayer ->
+            if (mediaPlayer !== completedPlayer) return@setOnCompletionListener
+            mediaFrameHandler.removeCallbacks(mediaFrameRunnable)
+            copyMediaFrameToSpatialPanel()
+            updateMediaProgress(completedPlayer)
             mediaPlaybackButton.text = "Abspielen"
+            mediaStatusText.text = "Video beendet; das letzte Bild bleibt in der Raumfläche stehen."
+        }
+        player.setOnErrorListener { failedPlayer, _, _ ->
+            if (mediaPlayer === failedPlayer) {
+                pendingMediaUri = null
+                mediaPrepared = false
+                mediaFrameHandler.removeCallbacks(mediaFrameRunnable)
+                mediaSeekBar.isEnabled = false
+                mediaPlaybackButton.text = "Abspielen"
+                mediaStatusText.text = "Android kann dieses Videoformat nicht wiedergeben."
+            }
             true
         }
-        videoView.setVideoURI(uri)
-        dialog.setOnDismissListener {
-            if (mediaDialog === dialog) {
-                videoView.stopPlayback()
-                mediaDialog = null
-                activeVideoView = null
-                mediaStatusText.text = "Videovorschau geschlossen."
-                mediaPlaybackButton.text = "Abspielen"
-            }
+        try {
+            player.setDataSource(this, uri)
+            player.setSurface(surface)
+            player.prepareAsync()
+        } catch (_: Exception) {
+            pendingMediaUri = null
+            releaseMediaPlayer()
+            mediaPlaybackButton.text = "Abspielen"
+            mediaStatusText.text = "Das Video konnte nicht geöffnet werden. Prüfe Dateizugriff und Format."
         }
-        mediaDialog = dialog
-        activeVideoView = videoView
-        dialog.show()
-        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-        mediaStatusText.text = "Öffne Video auf dem Handy …"
     }
 
     private fun toggleVideoPlayback() {
-        val video = activeVideoView
-        if (video == null) {
+        val player = mediaPlayer
+        if (player == null || !mediaPrepared) {
             val uri = selectedVideoUri
             if (uri != null) startMediaPlayback(uri) else mediaStatusText.text = "Wähle zuerst ein Video aus."
             return
         }
-        if (video.isPlaying) {
-            video.pause()
+        if (player.isPlaying) {
+            player.pause()
+            mediaFrameHandler.removeCallbacks(mediaFrameRunnable)
             mediaPlaybackButton.text = "Abspielen"
             mediaStatusText.text = "Video pausiert."
         } else {
-            video.start()
+            player.start()
             mediaPlaybackButton.text = "Pause"
-            mediaStatusText.text = "Video läuft."
+            mediaStatusText.text = "Video läuft als bewegte 3DoF-Medienfläche."
+            copyMediaFrameToSpatialPanel()
+            mediaFrameHandler.removeCallbacks(mediaFrameRunnable)
+            mediaFrameHandler.postDelayed(mediaFrameRunnable, MEDIA_FRAME_INTERVAL_MS)
         }
     }
 
-    private fun stopMediaPlayback(restoreSpatialPresentation: Boolean = true) {
-        val hadExternalPresentation = mediaPresentation != null
-        activeVideoView?.stopPlayback()
-        mediaPresentation?.dismiss()
-        mediaPresentation = null
-        mediaDialog?.dismiss()
-        mediaDialog = null
-        activeVideoView = null
+    private fun stopMediaPlayback() {
+        pendingMediaUri = null
+        mediaFrameHandler.removeCallbacks(mediaFrameRunnable)
+        releaseMediaPlayer()
         if (::mediaPlaybackButton.isInitialized) mediaPlaybackButton.text = "Abspielen"
         if (::mediaStatusText.isInitialized) mediaStatusText.text = "Wiedergabe gestoppt."
-        if (restoreSpatialPresentation && hadExternalPresentation && !isFinishing) {
-            refreshDisplays(openWhenFound = true)
+    }
+
+    private fun releaseMediaPlayer(releaseSurface: Boolean = false) {
+        mediaFrameHandler.removeCallbacks(mediaFrameRunnable)
+        val player = mediaPlayer
+        mediaPlayer = null
+        mediaPrepared = false
+        player?.apply {
+            setOnPreparedListener(null)
+            setOnVideoSizeChangedListener(null)
+            setOnCompletionListener(null)
+            setOnErrorListener(null)
+            runCatching { if (isPlaying) pause() }
+            release()
         }
+        if (releaseSurface) {
+            mediaSurface?.release()
+            mediaSurface = null
+        }
+        if (::mediaSeekBar.isInitialized) {
+            mediaSeekBar.isEnabled = false
+            mediaSeekBar.progress = 0
+        }
+        if (::mediaTimeText.isInitialized) mediaTimeText.text = "00:00 / 00:00"
+    }
+
+    private fun updateMediaPreviewAspectRatio(videoWidth: Int, videoHeight: Int) {
+        if (videoWidth <= 0 || videoHeight <= 0 || !::mediaPreviewView.isInitialized) return
+        mediaPreviewView.post {
+            val viewWidth = mediaPreviewView.width
+            if (viewWidth <= 0) return@post
+            val params = mediaPreviewView.layoutParams ?: return@post
+            val desiredHeight = (viewWidth.toFloat() * videoHeight / videoWidth).toInt().coerceAtLeast(dp(96))
+            if (params.height != desiredHeight) {
+                params.height = desiredHeight
+                mediaPreviewView.layoutParams = params
+            }
+        }
+    }
+
+    private fun cycleMediaStereoMode() {
+        val previousMode = mediaStereoMode
+        mediaStereoMode = (mediaStereoMode + 1) % MEDIA_STEREO_MODE_COUNT
+        if (previousMode == MEDIA_STEREO_2D && mediaStereoMode != MEDIA_STEREO_2D) {
+            stereoPreviewBeforeMedia3d = stereoPreviewEnabled
+            setStereoPreview(true)
+        } else if (previousMode != MEDIA_STEREO_2D && mediaStereoMode == MEDIA_STEREO_2D) {
+            setStereoPreview(stereoPreviewBeforeMedia3d ?: false)
+            stereoPreviewBeforeMedia3d = null
+        }
+        mediaStereoModeButton.text = when (mediaStereoMode) {
+            MEDIA_STEREO_HALF_SBS -> "Video: Half-SBS 3D"
+            MEDIA_STEREO_FULL_SBS -> "Video: Full-SBS 3D"
+            else -> "Video: 2D"
+        }
+        if (mediaStereoMode != MEDIA_STEREO_2D) {
+            mediaStatusText.text = "SBS-Augenbilder getrennt; die Brille muss zusätzlich im SBS-Modus sein."
+        } else if (mediaPlayer?.isPlaying == true) {
+            mediaStatusText.text = "Video läuft als bewegte 3DoF-Medienfläche."
+        }
+        copyMediaFrameToSpatialPanel()
+    }
+
+    private fun copyMediaFrameToSpatialPanel() {
+        if (!::mediaPreviewView.isInitialized || !mediaPreviewView.isAvailable) return
+        val width = mediaPreviewView.width
+        val height = mediaPreviewView.height
+        if (width <= 0 || height <= 0) return
+        val source = mediaCaptureBitmap?.takeIf { !it.isRecycled && it.width == width && it.height == height }
+            ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { mediaCaptureBitmap = it }
+        val frame = mediaPreviewView.getBitmap(source) ?: return
+        val fullSource = Rect(0, 0, frame.width, frame.height)
+        val panel = ensureMediaBitmap(mediaPanelBitmap).also { mediaPanelBitmap = it }
+        drawMediaImage(frame, fullSource, panel, horizontalStretch = 1f)
+
+        if (mediaStereoMode == MEDIA_STEREO_2D || frame.width < 2) {
+            motionStageView.setPanelBitmap(MEDIA_PANEL_INDEX, panel)
+            activePresentation?.setPanelBitmap(MEDIA_PANEL_INDEX, panel)
+            return
+        }
+
+        val halfWidth = frame.width / 2
+        val leftSource = Rect(0, 0, halfWidth, frame.height)
+        val rightSource = Rect(frame.width - halfWidth, 0, frame.width, frame.height)
+        val horizontalStretch = if (mediaStereoMode == MEDIA_STEREO_HALF_SBS) 2f else 1f
+        val left = ensureMediaBitmap(mediaLeftEyeBitmap).also { mediaLeftEyeBitmap = it }
+        val right = ensureMediaBitmap(mediaRightEyeBitmap).also { mediaRightEyeBitmap = it }
+        drawMediaImage(frame, leftSource, left, horizontalStretch)
+        drawMediaImage(frame, rightSource, right, horizontalStretch)
+        motionStageView.setPanelStereoBitmaps(MEDIA_PANEL_INDEX, left, right)
+        activePresentation?.setPanelStereoBitmaps(MEDIA_PANEL_INDEX, left, right)
+    }
+
+    private fun ensureMediaBitmap(current: Bitmap?): Bitmap =
+        current?.takeIf { !it.isRecycled && it.width == MEDIA_PANEL_WIDTH && it.height == MEDIA_PANEL_HEIGHT }
+            ?: Bitmap.createBitmap(MEDIA_PANEL_WIDTH, MEDIA_PANEL_HEIGHT, Bitmap.Config.ARGB_8888)
+
+    private fun drawMediaImage(source: Bitmap, sourceRect: Rect, destination: Bitmap, horizontalStretch: Float) {
+        val canvas = Canvas(destination)
+        canvas.drawColor(Color.BLACK)
+        val sourceAspect = sourceRect.width().toFloat() * horizontalStretch / sourceRect.height().coerceAtLeast(1)
+        val panelAspect = MEDIA_PANEL_WIDTH.toFloat() / MEDIA_PANEL_HEIGHT
+        val destinationWidth: Float
+        val destinationHeight: Float
+        if (sourceAspect >= panelAspect) {
+            destinationWidth = MEDIA_PANEL_WIDTH.toFloat()
+            destinationHeight = destinationWidth / sourceAspect
+        } else {
+            destinationHeight = MEDIA_PANEL_HEIGHT.toFloat()
+            destinationWidth = destinationHeight * sourceAspect
+        }
+        val left = (MEDIA_PANEL_WIDTH - destinationWidth) / 2f
+        val top = (MEDIA_PANEL_HEIGHT - destinationHeight) / 2f
+        canvas.drawBitmap(source, sourceRect, RectF(left, top, left + destinationWidth, top + destinationHeight), mediaBitmapPaint)
+    }
+
+    private fun updateMediaProgress(player: MediaPlayer) {
+        val duration = player.duration.coerceAtLeast(0)
+        val position = player.currentPosition.coerceIn(0, duration.coerceAtLeast(0))
+        if (!mediaSeekInProgress) mediaSeekBar.progress = position
+        mediaTimeText.text = "${formatMediaTime(position)} / ${formatMediaTime(duration)}"
+    }
+
+    private fun formatMediaTime(milliseconds: Int): String {
+        val totalSeconds = milliseconds.coerceAtLeast(0) / 1000
+        val hours = totalSeconds / 3600
+        val minutes = (totalSeconds % 3600) / 60
+        val seconds = totalSeconds % 60
+        return if (hours > 0) String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
+        else String.format(Locale.ROOT, "%02d:%02d", minutes, seconds)
     }
 
     private fun openWebAddress(address: String = webAddressInput.text.toString()) {
@@ -462,7 +662,7 @@ class MainActivity : Activity() {
             return
         }
         webAddressInput.setText(url)
-        stopMediaPlayback(restoreSpatialPresentation = false)
+        stopMediaPlayback()
         embeddedBrowserView.visibility = View.VISIBLE
         browserOpen = true
         embeddedBrowserView.onResume()
@@ -596,10 +796,20 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         browserSnapshotHandler.removeCallbacksAndMessages(null)
+        mediaFrameHandler.removeCallbacksAndMessages(null)
+        pendingMediaUri = null
+        releaseMediaPlayer(releaseSurface = true)
         if (::embeddedBrowserView.isInitialized) {
             (embeddedBrowserView.parent as? ViewGroup)?.removeView(embeddedBrowserView)
             embeddedBrowserView.destroy()
         }
+        listOfNotNull(mediaCaptureBitmap, mediaPanelBitmap, mediaLeftEyeBitmap, mediaRightEyeBitmap).forEach { bitmap ->
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+        mediaCaptureBitmap = null
+        mediaPanelBitmap = null
+        mediaLeftEyeBitmap = null
+        mediaRightEyeBitmap = null
         browserPanelBitmap?.recycle()
         browserPanelBitmap = null
         super.onDestroy()
@@ -613,6 +823,12 @@ class MainActivity : Activity() {
             presentation.setPose(currentPose)
             presentation.setStereoPreview(stereoPreviewEnabled)
             browserPanelBitmap?.let { presentation.setPanelBitmap(BROWSER_PANEL_INDEX, it) }
+            mediaPanelBitmap?.let { presentation.setPanelBitmap(MEDIA_PANEL_INDEX, it) }
+            if (mediaStereoMode != MEDIA_STEREO_2D) {
+                val left = mediaLeftEyeBitmap
+                val right = mediaRightEyeBitmap
+                if (left != null && right != null) presentation.setPanelStereoBitmaps(MEDIA_PANEL_INDEX, left, right)
+            }
             activePresentation = presentation
             activeDisplayId = display.displayId
             presentationText.text = "Testfläche läuft auf ${display.name.ifBlank { "Display ${display.displayId}" }}."
@@ -840,9 +1056,17 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_PICK_VIDEO = 4205
         private const val BROWSER_PANEL_INDEX = 1
+        private const val MEDIA_PANEL_INDEX = 2
         private const val BROWSER_PANEL_WIDTH = 640
         private const val BROWSER_PANEL_HEIGHT = 420
+        private const val MEDIA_PANEL_WIDTH = 640
+        private const val MEDIA_PANEL_HEIGHT = 420
         private const val BROWSER_REFRESH_INTERVAL_MS = 500L
+        private const val MEDIA_FRAME_INTERVAL_MS = 100L
+        private const val MEDIA_STEREO_2D = 0
+        private const val MEDIA_STEREO_HALF_SBS = 1
+        private const val MEDIA_STEREO_FULL_SBS = 2
+        private const val MEDIA_STEREO_MODE_COUNT = 3
         private val WHITE = Color.rgb(240, 245, 249)
         private val MUTED = Color.rgb(166, 181, 193)
         private val MINT = Color.rgb(116, 224, 195)

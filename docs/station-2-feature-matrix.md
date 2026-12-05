@@ -21,6 +21,8 @@ Quellen: [Rokid Station 2 FAQ](https://global.rokid.com/blogs/station-2), [Rokid
 
 ## Stand in RokidDIY
 
+Die räumliche Medienkarte nutzt Androids [TextureView](https://developer.android.com/reference/android/view/TextureView)-Aufnahme und gibt den Videostream über [MediaPlayer.setSurface](https://developer.android.com/reference/android/media/MediaPlayer#setSurface(android.view.Surface)) aus. Das belegt die Android-Implementierung, ersetzt aber keinen Test mit dem Display des Flip 5 oder der Max 2.
+
 | Bereich | Aktueller Stand | Was noch fehlt oder besondere Voraussetzungen hat |
 |---|---|---|
 | Externe Anzeige | Erkanntes Android-Präsentationsdisplay bekommt RokidDIYs Ansicht. | USB-C-DisplayPort-Ausgabe und ein von Android gemeldetes externes Display sind erforderlich. Das Flip 5 muss am konkreten Kabel/Adapter geprüft werden. |
@@ -28,7 +30,7 @@ Quellen: [Rokid Station 2 FAQ](https://global.rokid.com/blogs/station-2), [Rokid
 | Räumliche Ansicht | Drei eigene Flächen werden als perspektivische Karten in zwei getrennten Augenbildern gerendert; SBS-Testbild, Recenter und Yaw/Pitch/Roll-Anzeige. Eine manuelle Taste fordert SBS 1200p/60 an und prüft die Antwort. | Moduswechsel, Rückstellung und Renderer sind nicht mit der Max 2 geprüft; Bewegungsfusion und dauerhafte Stabilität fehlen. Noch kein fertiges Station-2-3DoF. |
 | Drei App-Fenster | Drei Platzhalterflächen Desktop, Browser und Medien. | Keine drei unabhängig laufenden Android-Apps. Eine normale App kann nicht ohne Unterstützung des Android-Systems die gesamte Oberfläche anderer Apps frei anordnen. RokidDIY kann eigene Ansichten in mehreren Panels nachbauen; DRM-, Tastatur- und separate Videooberflächen können Grenzen setzen. |
 | Browser und VR-Webvideo | Eigener, bedienbarer WebView im Handyfenster. Auf Wunsch wird dessen sichtbarer Bereich etwa alle 500 ms als Bild in die Browserfläche des 3DoF-Renderers kopiert. | Die Raumkarte ist nur ein Bild: Eingaben und Scrollen erfolgen weiter am Handy. WebView-Zeichnen in ein Bild kann je nach Android leer oder unvollständig sein und muss auf dem Flip geprüft werden. Kein VR-/WebXR-Rendering und keine Mehrfenster-Tabs; DRM und geschützte Streams werden nicht zugesichert. |
-| Lokale Medien / SBS-3D | Wählt lokale Videos über Androids Dateiauswahl und spielt sie im Vollbild auf dem externen Display oder ohne externe Anzeige auf dem Handy ab. Eine SBS-Datei wird unverändert ausgegeben; die SBS-Brillensteuerung bleibt ein eigener Schritt. | Videofenster derzeit ohne 3DoF-Verankerung. Max-2-SBS-Modus und Videoausgabe wurden noch nicht mit echter Hardware geprüft. Format und Auflösung hängen vom Android-Decoder des Flip 5 ab. Kein eigener MV-HEVC-Decoder oder 3D-Konverter. Geschützte Inhalte können gesperrt sein. |
+| Lokale Medien / SBS-3D | Wählt lokale Videos und spielt sie als bewegte Karte im 3DoF-Renderer ab. Pause, Fortschritt und Position sind bedienbar. 2D-, Half-SBS- und Full-SBS-Modi; bei SBS trennt RokidDIY die Augenbilder für die stereoskopische Vorschau. | Frame-Kopie aus TextureView versucht bis zu etwa 10 Bilder pro Sekunde und muss am Flip geprüft werden. Der Decoder hängt von Android und dem Flip ab. Die Brille muss für 3D separat im SBS-Modus sein. Kein MV-HEVC-Decoder oder Spatial-Video-Konverter. Geschützte Inhalte sind auf der Bildfläche möglicherweise schwarz. |
 | Streaming | Noch nicht implementiert. | Streaming-Apps oder eigene Clients können auf dem Flip laufen; Konto, Netzwerk, DRM und Bedienbarkeit sind jeweils separat zu prüfen. Station-2-spezifische Apps werden nicht automatisch übernommen. |
 | Eingabe | Bedienung über das Handy; gekoppelte Bluetooth-Tastatur und Maus kann Android als Eingabe liefern. | Station-2-Touchpad, Ray-/Air-Mouse, Spracheingabe und Fernbedienung sind noch nicht nachgebildet. Dafür braucht es einen eigenen Controller bzw. eigene Android-Bedienoberflächen und passende Berechtigungen. |
 | Handtracking | Nicht Teil des Max-2/Station-2-Pakets: Rokid sagt, Max 2 habe keine Kamera für Gestenerkennung. | Eine passende Kameraquelle oder externer Sensor wäre nötig; RokidDIY verwendet derzeit keine Kamera. |
@@ -51,7 +53,7 @@ Der Code in RokidDIY ist neu für Android geschrieben; er übernimmt keinen Prog
 1. Max-2-Verbindung auf dem Flip 5 prüfen: USB-Freigabe, Datenrate, Rohwerte, Drehrichtung und Berichtstabilität.
 2. Sensorachsen und Bias kalibrieren; Gyro mit Beschleunigungssensor fusionieren und längerfristigen Drift untersuchen.
 3. Max-2-SBS-Moduswechsel und Rückstellung durch die Brille prüfen; bei Bedarf Moduswahl und Rückstellverhalten anpassen.
-4. Videoformate und SBS-Ausgabe auf dem Flip 5 prüfen; lokale Mediathek und Bedienung erweitern.
-5. Browseraufnahme auf dem Flip testen und Renderingfehler beheben; danach Medienfenster, Streaming, Eingabegeräte und eigenen Launcher stufenweise ausbauen.
+4. Videoformat, SBS-Trennung und TextureView-Aufnahme auf dem Flip 5 prüfen; danach MV-HEVC und Spatial-Video-Konvertierung evaluieren.
+5. Browseraufnahme auf dem Flip testen und Renderingfehler beheben; danach Streaming, Eingabegeräte und eigenen Launcher stufenweise ausbauen.
 
 Jede Stufe braucht einen APK-Build. Schritte 1 bis 3 brauchen zusätzlich Max 2 und das Flip 5; für SBS, 3D und Stabilität sind Tests durch die Brille nötig.

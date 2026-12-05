@@ -53,7 +53,20 @@ class SpatialStageView(context: Context) : View(context) {
 
     fun setPanelBitmap(panelIndex: Int, bitmap: Bitmap) {
         if (panelIndex !in panelSurfaces.indices) return
-        panelSurfaces[panelIndex].bitmap = bitmap
+        panelSurfaces[panelIndex].apply {
+            this.bitmap = bitmap
+            leftEyeBitmap = null
+            rightEyeBitmap = null
+        }
+        postInvalidateOnAnimation()
+    }
+
+    fun setStereoPanelBitmaps(panelIndex: Int, leftEye: Bitmap, rightEye: Bitmap) {
+        if (panelIndex !in panelSurfaces.indices) return
+        panelSurfaces[panelIndex].apply {
+            leftEyeBitmap = leftEye
+            rightEyeBitmap = rightEye
+        }
         postInvalidateOnAnimation()
     }
 
@@ -139,7 +152,12 @@ class SpatialStageView(context: Context) : View(context) {
 
         projectionMatrix.reset()
         if (projectionMatrix.setPolyToPoly(panelSourcePoints, 0, screenPoints, 0, 4)) {
-            canvas.drawBitmap(panel.bitmap, projectionMatrix, bitmapPaint)
+            val bitmap = when (eyeLabel) {
+                "LINKS" -> panel.leftEyeBitmap ?: panel.bitmap
+                "RECHTS" -> panel.rightEyeBitmap ?: panel.bitmap
+                else -> panel.bitmap
+            }
+            canvas.drawBitmap(bitmap, projectionMatrix, bitmapPaint)
         }
     }
 
@@ -228,7 +246,9 @@ class SpatialStageView(context: Context) : View(context) {
         val centerZ: Float,
         val yawDegrees: Float,
         val widthMeters: Float,
-        val heightMeters: Float
+        val heightMeters: Float,
+        var leftEyeBitmap: Bitmap? = null,
+        var rightEyeBitmap: Bitmap? = null
     )
 
     companion object {
