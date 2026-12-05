@@ -81,6 +81,7 @@ class MainActivity : Activity() {
     private val panelSizeButtons = mutableListOf<List<Button>>()
     private var glassesSbsModeActive = false
     private var pendingGlassesSbsMode: Boolean? = null
+    private var pendingGyroCalibration = false
     private var selectedVideoUri: Uri? = null
     private var activeMediaSourceLabel = "Video"
     private var pendingMediaUri: Uri? = null
@@ -207,7 +208,7 @@ class MainActivity : Activity() {
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
         content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.12 · 3DoF, Raumflächen, Apps und Medien", 16f, MUTED),
+            text("v0.13 · 3DoF-Fusion, Raumflächen, Apps und Medien", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -258,6 +259,14 @@ class MainActivity : Activity() {
         motionCard.addView(glassesModeButton, verticalParams(top = 12))
         glassesModeStatusText = text("Zum Umschalten muss die Max 2 verbunden sein.", 13f, MUTED)
         motionCard.addView(glassesModeStatusText, verticalParams(top = 4))
+        motionCard.addView(
+            button("Max 2 ruhig kalibrieren · 6 Sekunden") { beginMax2GyroCalibration() },
+            verticalParams(top = 10)
+        )
+        motionCard.addView(
+            text("Lege die Brille für die Kalibrierung ruhig auf eine feste Fläche. Ohne Max 2 bleibt die Handy-Sensor-Vorschau verfügbar.", 13f, MUTED),
+            verticalParams(top = 4)
+        )
         content.addView(motionCard, verticalParams(bottom = 18))
 
         val panelSizeCard = card()
@@ -417,7 +426,7 @@ class MainActivity : Activity() {
         content.addView(noteCard, verticalParams(bottom = 18))
 
         content.addView(
-            text("Die Max-2-Auswertung integriert derzeit nur die Gyroskopwerte. Dadurch kann die Richtung mit der Zeit wegdriften; Achsen, Anzeigemodus und Kalibrierung müssen mit einer echten Brille geprüft werden. Die Vorschau ist noch kein vollständiger Station-2-Ersatz.", 13f, MUTED),
+            text("Die Max-2-Vorschau fusioniert Gyro und Beschleunigung mit Quaternionen und korrigiert Bias bei erkannter Ruhe. Yaw kann weiterhin driften. Sensorachsen, Berichtstakt, SBS-Modus und Langzeitstabilität sind noch nicht an einer Max 2 geprüft.", 13f, MUTED),
             verticalParams(top = 2, bottom = 8)
         )
 
@@ -1072,6 +1081,18 @@ class MainActivity : Activity() {
         startMotionTracking()
     }
 
+    private fun beginMax2GyroCalibration() {
+        if (max2PoseTracker.isRunning) {
+            max2PoseTracker.beginGyroCalibration()
+            motionStatusText.text = "Lege die Max 2 ruhig ab. Die Kalibrierung zählt sechs Sekunden erkannte Ruhe."
+            return
+        }
+
+        pendingGyroCalibration = true
+        motionStatusText.text = "Suche die Max 2. Bestätige danach den USB-Zugriff und lege die Brille ruhig ab."
+        startMotionTracking()
+    }
+
     private fun startMotionTracking() {
         motionEnabled = true
         phonePoseTracker.stop()
@@ -1079,7 +1100,7 @@ class MainActivity : Activity() {
         val attempt = max2PoseTracker.startWithStatus(::onPoseChanged, ::onMax2StatusChanged)
         when (attempt) {
             Max2UsbPoseTracker.Attempt.STARTED -> onMax2StatusChanged(
-                Max2UsbPoseTracker.Status("Max 2 erkannt · USB-IMU aktiv. Gyro-Vorschau, Hardware-Kalibrierung offen.", running = true)
+                Max2UsbPoseTracker.Status("Max 2 erkannt · USB-IMU aktiv. Beschleunigung und Gyro werden fusioniert; Achsenprüfung offen.", running = true)
             )
             Max2UsbPoseTracker.Attempt.PERMISSION_PENDING -> {
                 activePoseSource = null
@@ -1087,11 +1108,13 @@ class MainActivity : Activity() {
                 motionStatusText.text = "Max 2 gefunden · Bitte die USB-Freigabe auf dem Handy bestätigen."
             }
             Max2UsbPoseTracker.Attempt.DEVICE_NOT_FOUND -> {
+                pendingGyroCalibration = false
                 pendingGlassesSbsMode = null
                 if (::glassesModeStatusText.isInitialized) glassesModeStatusText.text = "Keine Max 2 gefunden; der Brillenmodus wurde nicht geändert."
                 startPhoneFallback("Keine Max 2 per USB gefunden · Handy-Sensor als Vorschau aktiv.")
             }
             Max2UsbPoseTracker.Attempt.FAILED -> {
+                pendingGyroCalibration = false
                 pendingGlassesSbsMode = null
                 if (::glassesModeStatusText.isInitialized) glassesModeStatusText.text = "Max-2-USB-Zugriff fehlgeschlagen; der Brillenmodus wurde nicht geändert."
                 startPhoneFallback("Max-2-USB-Zugriff fehlgeschlagen · Handy-Sensor als Vorschau aktiv.")
@@ -1107,6 +1130,11 @@ class MainActivity : Activity() {
                 motionSourceLabel = "Max-2-IMU"
                 motionButton.text = "Bewegung stoppen"
                 motionStatusText.text = status.message
+                if (pendingGyroCalibration) {
+                    pendingGyroCalibration = false
+                    max2PoseTracker.beginGyroCalibration()
+                    motionStatusText.text = "Lege die Max 2 ruhig ab. Die Kalibrierung zählt sechs Sekunden erkannte Ruhe."
+                }
                 pendingGlassesSbsMode?.let { target ->
                     pendingGlassesSbsMode = null
                     requestGlassesSbsMode(target)
@@ -1118,6 +1146,7 @@ class MainActivity : Activity() {
                 motionStatusText.text = status.message
             }
             status.permissionDenied || status.failed -> {
+                pendingGyroCalibration = false
                 pendingGlassesSbsMode = null
                 if (glassesSbsModeActive) clearGlassesModeState()
                 if (::glassesModeStatusText.isInitialized) glassesModeStatusText.text = status.message
@@ -1215,6 +1244,15 @@ class MainActivity : Activity() {
         currentPose = pose
         motionStageView.setPose(pose)
         activePresentation?.setPose(pose)
+        val calibration = max2PoseTracker.calibrationStatus
+        if (activePoseSource === max2PoseTracker && calibration.active) {
+            motionStatusText.text = if (calibration.stationary) {
+                "Gyro-Kalibrierung läuft · noch ${calibration.remainingSeconds}s ruhig halten."
+            } else {
+                "Kalibrierung wartet auf erkannte Ruhe · Brille ruhig ablegen (${calibration.remainingSeconds}s verbleibend)."
+            }
+            return
+        }
         motionStatusText.text = String.format(
             Locale.getDefault(),
             "$motionSourceLabel aktiv\nYaw %+.1f°   Pitch %+.1f°   Roll %+.1f°",

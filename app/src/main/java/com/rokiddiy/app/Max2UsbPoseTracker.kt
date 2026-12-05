@@ -18,9 +18,6 @@ import android.os.SystemClock
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
 
 /** Experimental, read-only USB input for the Rokid Max 2 IMU. */
 class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
@@ -47,6 +44,8 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
     private val modeLock = Any()
     private var displayModeBeforeSbs: Int? = null
     @Volatile private var readerThread: Thread? = null
+    @Volatile var calibrationStatus: GyroCalibrationState = GyroCalibrationState(false, 0, false)
+        private set
 
     @Volatile
     override var isRunning: Boolean = false
@@ -64,7 +63,7 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
 
             if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
                 if (openAndRead(device)) {
-                    emitStatus(Status("Max 2 erkannt · USB-IMU aktiv. Gyro-Vorschau, Hardware-Kalibrierung offen.", running = true))
+                    emitStatus(Status("Max 2 erkannt · USB-IMU aktiv. Beschleunigung und Gyro werden fusioniert; Achsenprüfung offen.", running = true))
                 }
             } else {
                 emitStatus(Status("USB-Freigabe für die Max 2 wurde abgelehnt.", permissionDenied = true))
@@ -94,11 +93,18 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
         }
 
         return if (openAndRead(device)) {
-            emitStatus(Status("Max 2 erkannt · USB-IMU aktiv. Gyro-Vorschau, Hardware-Kalibrierung offen.", running = true))
+            emitStatus(Status("Max 2 erkannt · USB-IMU aktiv. Beschleunigung und Gyro werden fusioniert; Achsenprüfung offen.", running = true))
             Attempt.STARTED
         } else {
             Attempt.FAILED
         }
+    }
+
+    fun beginGyroCalibration(seconds: Float = 6f): Boolean {
+        if (!isRunning) return false
+        estimator.beginCalibration(seconds)
+        calibrationStatus = estimator.calibrationState()
+        return true
     }
 
     override fun stop() {
@@ -125,7 +131,7 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
     }
 
     override fun recenter() {
-        estimator.reset()
+        estimator.recenter()
     }
 
     /** Manually selects 1200p/60 SBS and restores the mode that was active before the change. */
@@ -218,7 +224,7 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
             CONTROL_TIMEOUT_MS
         ) >= 0
 
-    private val estimator = GyroPoseEstimator()
+    private val estimator = Max2OrientationFilter()
 
     private fun openAndRead(device: UsbDevice): Boolean {
         if (isRunning) return true
@@ -251,6 +257,9 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
             isRunning = true
         }
 
+        estimator.resetSession()
+        calibrationStatus = estimator.calibrationState()
+
         val reader = Thread({ readImu(connection, usbInterface, endpoint) }, "Rokid Max 2 IMU").apply {
             isDaemon = true
         }
@@ -276,8 +285,16 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
                 }
                 val sample = parser.parse(buffer, count) ?: continue
                 lastValidPacketAt = SystemClock.elapsedRealtime()
-                val pose = estimator.update(sample)
-                mainHandler.post { if (isRunning) poseListener?.invoke(pose) }
+                val update = estimator.update(sample)
+                calibrationStatus = update.calibration
+                mainHandler.post {
+                    if (isRunning) {
+                        poseListener?.invoke(update.pose)
+                        if (update.calibrationCompleted) {
+                            statusListener?.invoke(Status("Gyro-Bias-Kalibrierung abgeschlossen. Yaw kann weiterhin langsam driften.", running = true))
+                        }
+                    }
+                }
             }
         } catch (error: Exception) {
             if (isRunning) failure = error.message ?: "USB-IMU-Verbindung unterbrochen."
@@ -349,23 +366,13 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
         mainHandler.post { statusListener?.invoke(status) }
     }
 
-    private data class ImuSample(
-        val timestampNs: Long,
-        val accelX: Float,
-        val accelY: Float,
-        val accelZ: Float,
-        val gyroX: Float,
-        val gyroY: Float,
-        val gyroZ: Float
-    )
-
     private class Max2ImuPacketParser {
-        private var accel: FloatArray? = null
+        private var accel: ImuVector? = null
         private var accelTimestampNs: Long? = null
-        private var gyro: FloatArray? = null
+        private var gyro: ImuVector? = null
         private var gyroTimestampNs: Long? = null
 
-        fun parse(packet: ByteArray, length: Int): ImuSample? {
+        fun parse(packet: ByteArray, length: Int): Max2ImuSample? {
             if (length < MIN_PACKET_SIZE) return null
             val buffer = ByteBuffer.wrap(packet, 0, length).order(ByteOrder.LITTLE_ENDIAN)
             return when (packet[0].toInt() and 0xff) {
@@ -375,10 +382,10 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
                     val acceleration = vector(buffer, COMBINED_ACCEL_OFFSET)
                     val angularRate = vector(buffer, COMBINED_GYRO_OFFSET)
                     if (time <= 0 || acceleration == null || angularRate == null) null
-                    else ImuSample(
+                    else Max2ImuSample(
                         timestampNs = time,
-                        accelX = acceleration[0], accelY = acceleration[1], accelZ = acceleration[2],
-                        gyroX = angularRate[0], gyroY = angularRate[1], gyroZ = angularRate[2]
+                        accelerationMetersPerSecondSquared = acceleration,
+                        angularRateRadiansPerSecond = angularRate
                     )
                 }
                 TYPE_SEPARATE -> {
@@ -402,60 +409,21 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
                     gyro = null
                     accelTimestampNs = null
                     gyroTimestampNs = null
-                    ImuSample(
+                    Max2ImuSample(
                         timestampNs = time,
-                        accelX = a[0], accelY = a[1], accelZ = a[2],
-                        gyroX = g[0], gyroY = g[1], gyroZ = g[2]
+                        accelerationMetersPerSecondSquared = a,
+                        angularRateRadiansPerSecond = g
                     )
                 }
                 else -> null
             }
         }
 
-        private fun vector(buffer: ByteBuffer, offset: Int): FloatArray? {
+        private fun vector(buffer: ByteBuffer, offset: Int): ImuVector? {
             if (offset + 12 > buffer.limit()) return null
-            val values = floatArrayOf(buffer.getFloat(offset), buffer.getFloat(offset + 4), buffer.getFloat(offset + 8))
-            return values.takeIf { vector -> vector.all(Float::isFinite) }
+            val values = ImuVector(buffer.getFloat(offset), buffer.getFloat(offset + 4), buffer.getFloat(offset + 8))
+            return values.takeIf { vector -> vector.x.isFinite() && vector.y.isFinite() && vector.z.isFinite() }
         }
-    }
-
-    /** Gyro-only integration is intentionally marked experimental; it drifts and needs glasses validation. */
-    private class GyroPoseEstimator {
-        private var lastTimestampNs = 0L
-        private var yawRadians = 0.0
-        private var pitchRadians = 0.0
-        private var rollRadians = 0.0
-
-        fun reset() {
-            lastTimestampNs = 0L
-            yawRadians = 0.0
-            pitchRadians = 0.0
-            rollRadians = 0.0
-        }
-
-        fun update(sample: ImuSample): HeadPose {
-            val previous = lastTimestampNs
-            if (previous > 0L && sample.timestampNs > previous) {
-                val elapsed = (sample.timestampNs - previous) / 1_000_000_000.0
-                if (elapsed in 0.0001..0.1) {
-                    // The current mapping assumes sensor X=pitch, Y=yaw, Z=roll; hardware validation may revise it.
-                    pitchRadians += sample.gyroX * elapsed
-                    yawRadians += sample.gyroY * elapsed
-                    rollRadians += sample.gyroZ * elapsed
-                    yawRadians = wrap(yawRadians)
-                    pitchRadians = wrap(pitchRadians)
-                    rollRadians = wrap(rollRadians)
-                }
-            }
-            lastTimestampNs = sample.timestampNs
-            return HeadPose(
-                yawDegrees = Math.toDegrees(yawRadians).toFloat(),
-                pitchDegrees = Math.toDegrees(pitchRadians).toFloat(),
-                rollDegrees = Math.toDegrees(rollRadians).toFloat()
-            )
-        }
-
-        private fun wrap(angle: Double): Double = atan2(sin(angle), cos(angle))
     }
 
     companion object {

@@ -4,6 +4,10 @@ plugins {
     id("com.android.application")
 }
 
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
+
 android {
     namespace = "com.rokiddiy.app"
     compileSdk = 37
@@ -12,8 +16,8 @@ android {
         applicationId = "com.rokiddiy.app"
         minSdk = 28
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.12"
+        versionCode = 13
+        versionName = "0.13"
     }
 
     compileOptions {

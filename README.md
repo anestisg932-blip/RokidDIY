@@ -1,8 +1,8 @@
-# RokidDIY v0.12
+# RokidDIY v0.13
 
 RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spatial-Desktop-Vorschau auf dem Galaxy Z Flip 5 mit Rokid Max 2.
 
-## Aktueller Stand: v0.12
+## Aktueller Stand: v0.13
 
 - Erkennt externe Android-Präsentationsdisplays und öffnet dort automatisch eine eigene Ansicht.
 - Listet installierte Android-Apps auf und startet sie. Wenn Android App-Aktivitäten auf dem externen Display zulässt, fragt RokidDIY diesen Start an; andernfalls startet die App normal auf dem Handy.
@@ -13,14 +13,16 @@ RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spati
 - Kann auf ausdrücklichen Tastendruck den Max-2-SBS-Modus anfordern, die Rückmeldung prüfen und beim Zurückstellen den vorherigen Modus wiederherstellen.
 - Spielt lokale Videos und unterstützte HTTPS-/RTSP-Netzwerkstreams als bewegte Karte in der 3DoF-Raumansicht ab. Die Wiedergabe hat Pause, Fortschrittsregler und eine Auswahl für 2D, Half-SBS-3D oder Full-SBS-3D.
 - Öffnet HTTPS-Seiten und Suchbegriffe im eigenen, auf dem Handy bedienbaren Browser. Mit gestarteter Raumvorschau wird der sichtbare Seiteninhalt ungefähr zweimal pro Sekunde in die Browserfläche der 3DoF-Ansicht kopiert.
-- Bewegt die Vorschau experimentell mit den Gyroskopdaten der Max 2; ohne Brille wird der Drehbewegungssensor des Handys verwendet.
+- Bewegt die Vorschau mit einem Quaternion-Filter aus Gyro- und Beschleunigungsdaten der Max 2; Schwerkraft korrigiert langsame Neigungsfehler, eine Ruhe-Erkennung passt den Gyro-Bias vorsichtig an.
+- Bietet eine manuelle sechsekündige Gyro-Bias-Kalibrierung, wenn die Max 2 ruhig auf einer festen Fläche liegt.
+- Verwendet ohne Brille den Android-Rotationssensor des Handys.
 - Kann die Mitte neu setzen und zeigt die aktuelle Yaw-, Pitch- und Roll-Schätzung an.
 - Zeigt die gleiche Vorschau auf dem Handy, auch ohne angeschlossene Brille.
 - Baut per GitHub Actions eine Debug-APK und veröffentlicht sie als Workflow-Artefakt.
 
 ### Grenzen der Max-2-Bewegungserkennung
 
-Die USB-Anbindung und die Gyroskop-Auswertung sind experimentell und wurden hier noch nicht mit einer echten Max 2 geprüft. Die aktuelle Brillen-Auswertung integriert Gyroskopwerte; sie kann driften. Achsen, Sensoreinheiten und Kalibrierung müssen mit der Brille abgeglichen werden. Android fragt vor dem ersten USB-Zugriff um Erlaubnis.
+Die USB-Anbindung und die Sensorauswertung sind experimentell und wurden hier noch nicht mit einer echten Max 2 geprüft. Das Filtermodell nutzt eine öffentliche Messung des Rokid-Max-Sensorprotokolls und Rokids Angabe, dass Max 1 und Max 2 denselben IMU-Chip verwenden. Sensorachsen, Berichtstakt und Kalibrierwerte müssen trotzdem an einer echten Max 2 bestätigt werden. Die Schwerkraft korrigiert Neigung, aber ohne verlässliche Magnetometerkorrektur kann Yaw weiter driften. Für die manuelle Kalibrierung muss die Brille sechs Sekunden ruhig liegen. Android fragt vor dem ersten USB-Zugriff um Erlaubnis.
 
 Die SBS-Vorschau ist ein stereoskopisches Testbild für RokidDIYs eigene Flächen. Eine separate Taste sendet einen dokumentierten Moduswechsel an die Max 2, prüft den gelesenen Modus und versucht beim Zurückstellen, den zuvor aktiven Modus wiederherzustellen. Diese Steuerung wurde noch nicht an einer echten Brille geprüft; bei einer USB-Trennung kann die Wiederherstellung scheitern. Lokale Videos und unterstützte Netzwerkstreams laufen als 3DoF-Karte; der sichtbare TextureView wird ungefähr zehnmal pro Sekunde in die Raumfläche kopiert. Bei Half-SBS und Full-SBS kann RokidDIY die beiden Augenbilder trennen. Die Datei muss bereits SBS enthalten, und die Brille muss separat in den SBS-Modus geschaltet werden. Android muss den Codec unterstützen; MV-HEVC-Decodierung und Spatial-Video-Umwandlung sind nicht enthalten. HTTPS-Progressive-Streams, HLS mit MPEG-2-TS und RTSP hängen vom Android-Decoder und vom Anbieter ab. Geschützte Videos und Streams mit besonderen Anmeldeverfahren werden nicht zugesichert. Der eigene Browser kann HTTPS-Seiten laden, ist aber kein VR-/WebXR-Browser. Die sichtbare Webseite wird etwa zweimal pro Sekunde als Bild in die mittlere 3DoF-Fläche kopiert. Das ist keine interaktive Webseite im Raum; Eingaben, Links und Scrollen bedienst du weiterhin im Handy-Browser. Je nach Android/WebView kann die Aufnahme leer oder unvollständig sein, und DRM-Inhalte sind ausgeschlossen. Die Raumansicht reagiert auf 3DoF-Drehung, hat aber noch keine Positionsverfolgung. Andere Android-Apps werden noch nicht als unabhängige Fenster eingeblendet.
 
@@ -32,8 +34,8 @@ Die Größenwahl ändert die relative Breite und Höhe jeder RokidDIY-Karte. Sie
 
 ## Geplante Ausbaustufen
 
-1. Mit Max 2 am Flip 5 USB-Erkennung, Berichtstakt, Achsen und Einheiten prüfen und die 3DoF-Fusion kalibrieren.
-2. SBS-Moduswechsel und Rückstellung durch die Brille validieren; Sensorfusion mit Beschleunigungsdaten gegen Drift verbessern.
+1. Mit Max 2 am Flip 5 USB-Erkennung, Berichtstakt, Achsen und Einheiten prüfen; danach Bias-Kalibrierung und 3DoF-Langzeitdrift messen.
+2. SBS-Moduswechsel und Rückstellung durch die Brille validieren; Sensorfusion und Bewegungskomfort abstimmen.
 3. Videoformate, SBS-Trennung und flüssige 3DoF-Wiedergabe auf dem Flip 5 und mit der Max 2 prüfen; MV-HEVC und Spatial-Video-Umwandlung untersuchen.
 4. Browseraufnahme auf dem Flip prüfen und dann Streaming, lokale Mediathek sowie Eingabegeräte ergänzen.
 5. Den App-Start mit Flip 5 und Max 2 prüfen; danach eigene Launcher-Oberfläche, Eingabegeräte und Streaming-Clients stufenweise ausbauen.
@@ -74,7 +76,7 @@ Der Workflow unter `.github/workflows/android.yml` baut die Debug-APK auf GitHub
 2. Starte **Bewegung starten** und drehe das Handy, um die Vorschau zu bewegen.
 3. Tippe auf **Mitte setzen**, um die aktuelle Blickrichtung als Ausgangspunkt zu verwenden.
 4. **SBS-Vorschau aktivieren** zeigt auf jeder Hälfte ein eigenes Augenbild.
-5. Mit Max 2: Brille über USB-C anschließen, Bewegung starten und den Android-Dialog für den USB-Zugriff bestätigen. Ohne Brille verwendet der Test den Handy-Sensor.
+5. Mit Max 2: Brille über USB-C anschließen, Bewegung starten und den Android-Dialog für den USB-Zugriff bestätigen. Für die Gyro-Bias-Kalibrierung lege die Brille ruhig ab und tippe **Max 2 ruhig kalibrieren · 6 Sekunden**. Ohne Brille verwendet der Test den Handy-Sensor.
 6. **Brille auf SBS umschalten** fordert den Modus an und liest ihn zurück. Mit **Vorherigen Modus wiederherstellen** versucht RokidDIY, den vorherigen Modus wiederherzustellen.
 7. Wird ein Präsentationsdisplay erkannt, erscheint die Vorschau auch dort.
 8. **Video auswählen** öffnet ein lokales Video. Alternativ gib eine HTTPS- oder RTSP-Adresse ein und tippe **Stream in Raumfläche öffnen**. Unterstützte Streams laufen als bewegte Fläche in der 3DoF-Ansicht; Pause und Position kannst du in der Medienkarte steuern.
