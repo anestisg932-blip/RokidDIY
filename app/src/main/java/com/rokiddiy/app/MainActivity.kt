@@ -19,16 +19,23 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.util.Locale
 
 class MainActivity : Activity() {
     private lateinit var displayManager: DisplayManager
     private lateinit var statusText: TextView
     private lateinit var displayListText: TextView
     private lateinit var presentationText: TextView
+    private lateinit var motionStatusText: TextView
+    private lateinit var motionStageView: SpatialStageView
+    private lateinit var motionButton: Button
+    private lateinit var poseTracker: PhonePoseTracker
 
     private var activePresentation: RokidTestPresentation? = null
     private var activeDisplayId: Int = Display.INVALID_DISPLAY
     private var listenerRegistered = false
+    private var motionEnabled = false
+    private var currentPose = HeadPose()
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = refreshDisplays(openWhenFound = true)
@@ -40,6 +47,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        poseTracker = PhonePoseTracker(this)
         setContentView(createScreen())
     }
 
@@ -49,6 +57,7 @@ class MainActivity : Activity() {
             displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
             listenerRegistered = true
         }
+        if (motionEnabled && !poseTracker.isRunning) startMotionTracking()
         refreshDisplays(openWhenFound = true)
     }
 
@@ -57,6 +66,7 @@ class MainActivity : Activity() {
             displayManager.unregisterDisplayListener(displayListener)
             listenerRegistered = false
         }
+        poseTracker.stop()
         closePresentation()
         super.onStop()
     }
@@ -96,9 +106,9 @@ class MainActivity : Activity() {
         scrollView.addView(content, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
 
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
-        content.addView(text("Display-Test", 34f, WHITE, bold = true), verticalParams(bottom = 8))
+        content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.1 · Externe Displays erkennen und einen eigenen Testbildschirm öffnen", 16f, MUTED),
+            text("v0.2 · Externe Anzeige und 3DoF-Bewegungsvorschau", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -108,6 +118,25 @@ class MainActivity : Activity() {
         statusCard.addView(statusText, verticalParams(bottom = 12))
         statusCard.addView(displayListText, verticalParams())
         content.addView(statusCard, verticalParams(bottom = 18))
+
+        val motionCard = card()
+        motionCard.addView(text("BEWEGUNG · 3DoF-VORSCHAU", 12f, MINT, bold = true), verticalParams(bottom = 8))
+        motionStatusText = text("Handy-Sensor aus. Starte den Test, um die drei Flächen durch Neigen zu bewegen.", 15f, WHITE)
+        motionCard.addView(motionStatusText, verticalParams(bottom = 10))
+        motionStageView = SpatialStageView(this)
+        motionCard.addView(motionStageView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)))
+        val motionActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        motionButton = button("Bewegung starten") { toggleMotionTracking() }
+        motionActions.addView(
+            motionButton,
+            LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginEnd = dp(7) }
+        )
+        motionActions.addView(
+            button("Mitte setzen") { recenterMotion() },
+            LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginStart = dp(7) }
+        )
+        motionCard.addView(motionActions, verticalParams(top = 12))
+        content.addView(motionCard, verticalParams(bottom = 18))
 
         val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actionRow.addView(
@@ -129,13 +158,13 @@ class MainActivity : Activity() {
         val noteCard = card()
         noteCard.addView(text("So testest du die Verbindung", 18f, WHITE, bold = true), verticalParams(bottom = 10))
         noteCard.addView(
-            text("Verbinde die Rokid-Brille per USB-C mit dem Smartphone. Sobald Android ein Präsentationsdisplay meldet, startet die Testfläche automatisch. Du kannst sie mit „Erneut suchen“ erneut öffnen.", 15f, MUTED),
+            text("Die Vorschau verwendet zunächst den Drehbewegungssensor des Handys. Sie zeigt drei räumlich angeordnete Flächen und bewegt sie bei Kopf- oder Handybewegungen. Für echtes Headtracking muss später die IMU der Max 2 angebunden und mit der Brille geprüft werden.", 15f, MUTED),
             verticalParams()
         )
         content.addView(noteCard, verticalParams(bottom = 18))
 
         content.addView(
-            text("Diese Version prüft die Android-Displayausgabe. Sie enthält noch kein IMU- oder 3DoF-Tracking.", 13f, MUTED),
+            text("Der aktuelle Sensor ist eine Entwicklungsvorschau: Er misst das Handy, nicht die Brille. Die räumliche Ansicht ist noch kein vollständiger Station-2-Ersatz.", 13f, MUTED),
             verticalParams(top = 2, bottom = 8)
         )
 
@@ -176,6 +205,7 @@ class MainActivity : Activity() {
         val presentation = RokidTestPresentation(this, display)
         try {
             presentation.show()
+            presentation.setPose(currentPose)
             activePresentation = presentation
             activeDisplayId = display.displayId
             presentationText.text = "Testfläche läuft auf ${display.name.ifBlank { "Display ${display.displayId}" }}."
@@ -197,6 +227,51 @@ class MainActivity : Activity() {
         if (activePresentation == null && ::presentationText.isInitialized) {
             presentationText.text = "Warte auf ein geeignetes externes Display."
         }
+    }
+
+    private fun toggleMotionTracking() {
+        if (motionEnabled) {
+            motionEnabled = false
+            poseTracker.stop()
+            motionButton.text = "Bewegung starten"
+            motionStatusText.text = "Bewegungstest pausiert. Die Flächen bleiben in der zuletzt gemessenen Lage."
+            return
+        }
+        motionEnabled = true
+        startMotionTracking()
+    }
+
+    private fun startMotionTracking() {
+        val started = poseTracker.start(::onPoseChanged)
+        if (!started) {
+            motionEnabled = false
+            motionButton.text = "Bewegung starten"
+            motionStatusText.text = "Kein kompatibler Drehbewegungssensor gefunden."
+            return
+        }
+        motionButton.text = "Bewegung stoppen"
+        motionStatusText.text = "Handy-Sensor aktiv · Neige oder drehe das Gerät."
+    }
+
+    private fun recenterMotion() {
+        poseTracker.recenter()
+        motionStageView.setPose(HeadPose())
+        activePresentation?.setPose(HeadPose())
+        currentPose = HeadPose()
+        if (motionEnabled) motionStatusText.text = "Mitte neu gesetzt · Dreh das Handy, um die Flächen zu bewegen."
+    }
+
+    private fun onPoseChanged(pose: HeadPose) {
+        currentPose = pose
+        motionStageView.setPose(pose)
+        activePresentation?.setPose(pose)
+        motionStatusText.text = String.format(
+            Locale.getDefault(),
+            "Handy-Sensor aktiv\nYaw %+.1f°   Pitch %+.1f°   Roll %+.1f°",
+            pose.yawDegrees,
+            pose.pitchDegrees,
+            pose.rollDegrees
+        )
     }
 
     private fun card(): LinearLayout = LinearLayout(this).apply {

@@ -1,16 +1,30 @@
-# RokidDIY v0.1
+# RokidDIY v0.2
 
-RokidDIY v0.1 ist ein kleines Android-Projekt für den ersten Display-Test mit einer Rokid-Brille. Die App erkennt sekundäre Android-Präsentationsdisplays und öffnet dort automatisch einen eigenen Vollbild-Testbildschirm mit Farbbalken.
+RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spatial-Desktop-Vorschau auf dem Galaxy Z Flip 5 mit Rokid Max 2.
 
-## Umfang
+## Aktueller Stand: v0.2
 
-- Kotlin-App mit automatischer Erkennung und laufender Überwachung von Präsentationsdisplays
-- Eigene `Presentation` für die externe Bildschirmausgabe
-- Schaltflächen zum erneuten Suchen und Schließen des Testbildschirms
-- Android-Projekt mit Gradle Wrapper
-- GitHub Actions Workflow, der bei Push, Pull Request oder manuellem Start eine Debug-APK baut und als Artefakt bereitstellt
+- Erkennt externe Android-Präsentationsdisplays und öffnet dort automatisch eine eigene Ansicht.
+- Zeigt eine Vorschau mit drei räumlich angeordneten Flächen: Desktop, Browser und Medien.
+- Kann die Flächen mit dem Drehbewegungssensor des Handys bewegen und die Mitte neu setzen.
+- Zeigt die gleiche Vorschau auf dem Handy, auch ohne angeschlossene Brille.
+- Baut per GitHub Actions eine Debug-APK und veröffentlicht sie als Workflow-Artefakt.
 
-Diese Version testet die Displayausgabe. Sie enthält noch kein Rokid-IMU-Protokoll, Headtracking, 3DoF oder Spatial Desktop.
+### Grenzen der Bewegungsvorschau
+
+Die aktuelle Bewegungsquelle ist der Sensor des Handys. Sie ist eine Entwicklungs- und Rendering-Vorschau; sie liest noch nicht die IMU der Rokid Max 2. Die drei Flächen werden perspektivisch auf einer 2D-Ausgabe dargestellt. Das ist noch kein vollständiges stereoskopisches 3DoF-System und auch kein Ersatz für Station 2.
+
+Für echtes Headtracking braucht es einen verlässlichen Datenzugriff auf die Max-2-IMU, Kalibrierung und Tests mit der Brille. Der Pose-Eingang ist austauschbar angelegt, damit eine spätere Brillenquelle denselben Renderer versorgen kann.
+
+## Geplante Ausbaustufen
+
+1. Max-2-IMU erkennen und Telemetrie auf dem Flip 5 mit angeschlossener Brille verifizieren.
+2. 3DoF-Ansicht stabilisieren: Recenter, Sensorfusion und echte räumliche Verankerung.
+3. Drei bedienbare App-Flächen, Bluetooth-Tastatur/Maus und Fernbedienung.
+4. SBS-3D-Videowiedergabe und Medienoberfläche.
+5. Launcher und ein eigener Spatial-Desktop-Rahmen.
+
+Systemfunktionen von YodaOS-Master, Rokid-Treiber und Station-2-spezifische Dienste lassen sich nicht einfach als normale Android-App auf das Flip 5 kopieren. Die App bildet kompatible Funktionen eigenständig nach; Firmware-Funktionen, die Systemrechte oder Station-Hardware benötigen, bleiben gesonderte Integrationspunkte.
 
 ## Voraussetzungen
 
@@ -43,8 +57,12 @@ Der Workflow unter `.github/workflows/android.yml` baut die Debug-APK auf GitHub
 ## Gerätestart
 
 1. Installiere die Debug-APK auf dem Android-Gerät.
-2. Verbinde die Rokid-Brille per USB-C.
-3. Öffne RokidDIY. Wird ein geeignetes Präsentationsdisplay erkannt, öffnet sich die Testfläche automatisch.
-4. Prüfe, ob Titel und Farbbalken in der Brille sichtbar sind.
+2. Starte **Bewegung starten** und drehe das Handy, um die Vorschau zu bewegen.
+3. Tippe auf **Mitte setzen**, um die aktuelle Blickrichtung als Ausgangspunkt zu verwenden.
+4. Verbinde später die Rokid-Brille per USB-C; wird ein Präsentationsdisplay erkannt, erscheint die Vorschau auch dort.
 
-Wenn kein Display erscheint, prüfe zuerst, ob das Smartphone über USB-C überhaupt ein Bild ausgibt. Tippe danach auf **Erneut suchen**.
+Wenn kein Display erscheint, prüfe zuerst, ob das Smartphone über USB-C ein Bild ausgibt. Tippe danach auf **Erneut suchen**.
+
+## Ohne Rokid testen
+
+Auf einem Android-Handy lassen sich Entwickleroptionen einschalten, indem du unter **Einstellungen → Über das Telefon → Build-Nummer** siebenmal tippst. Wähle anschließend unter **Entwickleroptionen → Simulate secondary displays** eine Auflösung aus. Android zeigt das Testdisplay als Überlagerung an. In RokidDIY kannst du parallel **Bewegung starten** verwenden.
