@@ -612,7 +612,7 @@ class MainActivity : Activity() {
         val right = ensureMediaBitmap(mediaRightEyeBitmap).also { mediaRightEyeBitmap = it }
         drawMediaImage(frame, leftSource, left, horizontalStretch)
         drawMediaImage(frame, rightSource, right, horizontalStretch)
-        motionStageView.setPanelStereoBitmaps(MEDIA_PANEL_INDEX, left, right)
+        motionStageView.setStereoPanelBitmaps(MEDIA_PANEL_INDEX, left, right)
         activePresentation?.setPanelStereoBitmaps(MEDIA_PANEL_INDEX, left, right)
     }
 

@@ -103,7 +103,7 @@ class SpatialStageView(context: Context) : View(context) {
         val verticalFov = 2f * atan(tan(Math.toRadians(HORIZONTAL_FOV_DEGREES / 2.0).toFloat()) * viewHeight / viewWidth)
         val focalY = viewHeight / (2f * tan(verticalFov / 2f))
         panelSurfaces.forEach { panel ->
-            drawPanel(canvas, panel, left, top, viewWidth, viewHeight, focalX, focalY, eyeOffsetMeters)
+            drawPanel(canvas, panel, left, top, viewWidth, viewHeight, focalX, focalY, eyeOffsetMeters, eyeLabel)
         }
 
         hudPaint.textSize = (viewWidth / if (stereoPreview) 46f else 34f).coerceIn(7f, 13f)
@@ -121,7 +121,8 @@ class SpatialStageView(context: Context) : View(context) {
         viewportHeight: Float,
         focalX: Float,
         focalY: Float,
-        eyeOffsetMeters: Float
+        eyeOffsetMeters: Float,
+        eyeLabel: String
     ) {
         val yaw = Math.toRadians(panel.yawDegrees.toDouble())
         val halfWidth = panel.widthMeters / 2.0
