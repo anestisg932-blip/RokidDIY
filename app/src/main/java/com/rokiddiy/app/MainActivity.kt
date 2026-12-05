@@ -29,12 +29,15 @@ class MainActivity : Activity() {
     private lateinit var motionStatusText: TextView
     private lateinit var motionStageView: SpatialStageView
     private lateinit var motionButton: Button
-    private lateinit var poseTracker: PhonePoseTracker
+    private lateinit var phonePoseTracker: PhonePoseTracker
+    private lateinit var max2PoseTracker: Max2UsbPoseTracker
 
     private var activePresentation: RokidTestPresentation? = null
     private var activeDisplayId: Int = Display.INVALID_DISPLAY
     private var listenerRegistered = false
     private var motionEnabled = false
+    private var activePoseSource: HeadPoseSource? = null
+    private var motionSourceLabel = "Handy-Sensor"
     private var currentPose = HeadPose()
 
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -47,7 +50,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        poseTracker = PhonePoseTracker(this)
+        phonePoseTracker = PhonePoseTracker(this)
+        max2PoseTracker = Max2UsbPoseTracker(this)
         setContentView(createScreen())
     }
 
@@ -57,7 +61,7 @@ class MainActivity : Activity() {
             displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
             listenerRegistered = true
         }
-        if (motionEnabled && !poseTracker.isRunning) startMotionTracking()
+        if (motionEnabled && activePoseSource?.isRunning != true) startMotionTracking()
         refreshDisplays(openWhenFound = true)
     }
 
@@ -66,7 +70,9 @@ class MainActivity : Activity() {
             displayManager.unregisterDisplayListener(displayListener)
             listenerRegistered = false
         }
-        poseTracker.stop()
+        max2PoseTracker.stop()
+        phonePoseTracker.stop()
+        activePoseSource = null
         closePresentation()
         super.onStop()
     }
@@ -108,7 +114,7 @@ class MainActivity : Activity() {
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
         content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.2 · Externe Anzeige und 3DoF-Bewegungsvorschau", 16f, MUTED),
+            text("v0.3 · Max-2-IMU und 3DoF-Vorschau", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -121,7 +127,7 @@ class MainActivity : Activity() {
 
         val motionCard = card()
         motionCard.addView(text("BEWEGUNG · 3DoF-VORSCHAU", 12f, MINT, bold = true), verticalParams(bottom = 8))
-        motionStatusText = text("Handy-Sensor aus. Starte den Test, um die drei Flächen durch Neigen zu bewegen.", 15f, WHITE)
+        motionStatusText = text("Starte den Test. RokidDIY sucht zuerst die Max-2-IMU und nutzt sonst den Handy-Sensor.", 15f, WHITE)
         motionCard.addView(motionStatusText, verticalParams(bottom = 10))
         motionStageView = SpatialStageView(this)
         motionCard.addView(motionStageView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)))
@@ -158,13 +164,13 @@ class MainActivity : Activity() {
         val noteCard = card()
         noteCard.addView(text("So testest du die Verbindung", 18f, WHITE, bold = true), verticalParams(bottom = 10))
         noteCard.addView(
-            text("Die Vorschau verwendet zunächst den Drehbewegungssensor des Handys. Sie zeigt drei räumlich angeordnete Flächen und bewegt sie bei Kopf- oder Handybewegungen. Für echtes Headtracking muss später die IMU der Max 2 angebunden und mit der Brille geprüft werden.", 15f, MUTED),
+            text("Mit angeschlossener Max 2 fragt Android nach USB-Zugriff und liest die IMU nur lesend aus. Ohne Brille läuft der Vorschautest weiter mit dem Handy-Sensor. Die Brillen-IMU ist noch nicht mit echter Hardware kalibriert.", 15f, MUTED),
             verticalParams()
         )
         content.addView(noteCard, verticalParams(bottom = 18))
 
         content.addView(
-            text("Der aktuelle Sensor ist eine Entwicklungsvorschau: Er misst das Handy, nicht die Brille. Die räumliche Ansicht ist noch kein vollständiger Station-2-Ersatz.", 13f, MUTED),
+            text("Die Max-2-Auswertung integriert derzeit nur die Gyroskopwerte. Dadurch kann die Richtung mit der Zeit wegdriften; Achsen und Kalibrierung müssen mit einer echten Brille geprüft werden. Die Vorschau ist noch kein vollständiger Station-2-Ersatz.", 13f, MUTED),
             verticalParams(top = 2, bottom = 8)
         )
 
@@ -232,7 +238,9 @@ class MainActivity : Activity() {
     private fun toggleMotionTracking() {
         if (motionEnabled) {
             motionEnabled = false
-            poseTracker.stop()
+            max2PoseTracker.stop()
+            phonePoseTracker.stop()
+            activePoseSource = null
             motionButton.text = "Bewegung starten"
             motionStatusText.text = "Bewegungstest pausiert. Die Flächen bleiben in der zuletzt gemessenen Lage."
             return
@@ -242,19 +250,70 @@ class MainActivity : Activity() {
     }
 
     private fun startMotionTracking() {
-        val started = poseTracker.start(::onPoseChanged)
-        if (!started) {
-            motionEnabled = false
-            motionButton.text = "Bewegung starten"
-            motionStatusText.text = "Kein kompatibler Drehbewegungssensor gefunden."
+        motionEnabled = true
+        val attempt = max2PoseTracker.startWithStatus(::onPoseChanged, ::onMax2StatusChanged)
+        when (attempt) {
+            Max2UsbPoseTracker.Attempt.STARTED -> onMax2StatusChanged(
+                Max2UsbPoseTracker.Status("Max 2 erkannt · USB-IMU aktiv. Gyro-Vorschau, Hardware-Kalibrierung offen.", running = true)
+            )
+            Max2UsbPoseTracker.Attempt.PERMISSION_PENDING -> {
+                activePoseSource = null
+                motionButton.text = "Bewegung stoppen"
+                motionStatusText.text = "Max 2 gefunden · Bitte die USB-Freigabe auf dem Handy bestätigen."
+            }
+            Max2UsbPoseTracker.Attempt.DEVICE_NOT_FOUND -> startPhoneFallback(
+                "Keine Max 2 per USB gefunden · Handy-Sensor als Vorschau aktiv."
+            )
+            Max2UsbPoseTracker.Attempt.FAILED -> startPhoneFallback(
+                "Max-2-USB-Zugriff fehlgeschlagen · Handy-Sensor als Vorschau aktiv."
+            )
+        }
+    }
+
+    private fun onMax2StatusChanged(status: Max2UsbPoseTracker.Status) {
+        if (!::motionStatusText.isInitialized || !motionEnabled) return
+        when {
+            status.running -> {
+                activePoseSource = max2PoseTracker
+                motionSourceLabel = "Max-2-IMU"
+                motionButton.text = "Bewegung stoppen"
+                motionStatusText.text = status.message
+            }
+            status.pending -> {
+                activePoseSource = null
+                motionButton.text = "Bewegung stoppen"
+                motionStatusText.text = status.message
+            }
+            status.permissionDenied || status.failed -> startPhoneFallback(
+                "${status.message}\nHandy-Sensor als Vorschau aktiv."
+            )
+        }
+    }
+
+    private fun startPhoneFallback(reason: String) {
+        if (activePoseSource === phonePoseTracker && phonePoseTracker.isRunning) {
+            motionStatusText.text = "$reason\nNeige oder drehe das Handy."
             return
         }
+        max2PoseTracker.stop()
+        activePoseSource = phonePoseTracker
+        motionSourceLabel = "Handy-Sensor"
+        val started = phonePoseTracker.start(::onPoseChanged)
+        if (!started) {
+            motionEnabled = false
+            activePoseSource = null
+            motionButton.text = "Bewegung starten"
+            motionStatusText.text = "$reason\nKein kompatibler Handy-Drehbewegungssensor gefunden."
+            return
+        }
+        motionEnabled = true
         motionButton.text = "Bewegung stoppen"
-        motionStatusText.text = "Handy-Sensor aktiv · Neige oder drehe das Gerät."
+        motionStatusText.text = "$reason\nNeige oder drehe das Handy."
     }
 
     private fun recenterMotion() {
-        poseTracker.recenter()
+        max2PoseTracker.recenter()
+        phonePoseTracker.recenter()
         motionStageView.setPose(HeadPose())
         activePresentation?.setPose(HeadPose())
         currentPose = HeadPose()
@@ -267,7 +326,7 @@ class MainActivity : Activity() {
         activePresentation?.setPose(pose)
         motionStatusText.text = String.format(
             Locale.getDefault(),
-            "Handy-Sensor aktiv\nYaw %+.1f°   Pitch %+.1f°   Roll %+.1f°",
+            "$motionSourceLabel aktiv\nYaw %+.1f°   Pitch %+.1f°   Roll %+.1f°",
             pose.yawDegrees,
             pose.pitchDegrees,
             pose.rollDegrees

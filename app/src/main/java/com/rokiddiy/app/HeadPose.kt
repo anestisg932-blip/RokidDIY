@@ -6,7 +6,7 @@ data class HeadPose(
     val rollDegrees: Float = 0f
 )
 
-/** A replaceable source so phone-sensor preview and a future glasses IMU use the same renderer. */
+/** A replaceable source so phone-sensor preview and glasses IMU use the same renderer. */
 interface HeadPoseSource {
     val isRunning: Boolean
 
