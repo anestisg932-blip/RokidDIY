@@ -1,12 +1,14 @@
-# RokidDIY v0.3
+# RokidDIY v0.4
 
 RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spatial-Desktop-Vorschau auf dem Galaxy Z Flip 5 mit Rokid Max 2.
 
-## Aktueller Stand: v0.3
+## Aktueller Stand: v0.4
 
 - Erkennt externe Android-Präsentationsdisplays und öffnet dort automatisch eine eigene Ansicht.
-- Zeigt eine Vorschau mit drei räumlich angeordneten Flächen: Desktop, Browser und Medien.
+- Projiziert drei eigene Flächen als räumliche Karten: Desktop, Browser und Medien.
+- Zeichnet eine umschaltbare SBS-Vorschau mit getrennten Links-/Rechtsaugenbildern auf Handy und externem Display.
 - Fragt bei einer erkannten Rokid Max 2 den Android-USB-Zugriff an und liest deren IMU-Berichte nur lesend aus.
+- Kann auf ausdrücklichen Tastendruck den Max-2-SBS-Modus anfordern, die Rückmeldung prüfen und beim Zurückstellen den vorherigen Modus wiederherstellen.
 - Bewegt die Vorschau experimentell mit den Gyroskopdaten der Max 2; ohne Brille wird der Drehbewegungssensor des Handys verwendet.
 - Kann die Mitte neu setzen und zeigt die aktuelle Yaw-, Pitch- und Roll-Schätzung an.
 - Zeigt die gleiche Vorschau auf dem Handy, auch ohne angeschlossene Brille.
@@ -16,12 +18,12 @@ RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spati
 
 Die USB-Anbindung und die Gyroskop-Auswertung sind experimentell und wurden hier noch nicht mit einer echten Max 2 geprüft. Die aktuelle Brillen-Auswertung integriert Gyroskopwerte; sie kann driften. Achsen, Sensoreinheiten und Kalibrierung müssen mit der Brille abgeglichen werden. Android fragt vor dem ersten USB-Zugriff um Erlaubnis.
 
-Die drei Flächen sind derzeit eine perspektivische 2D-Vorschau. Es gibt noch keine stereoskopische Darstellung, echte Raumverankerung oder Station-2-ähnliche Mehrfenster-Ausführung anderer Apps.
+Die SBS-Vorschau ist ein stereoskopisches Testbild für RokidDIYs eigene Flächen. Eine separate Taste sendet einen dokumentierten Moduswechsel an die Max 2, prüft den gelesenen Modus und versucht beim Zurückstellen, den zuvor aktiven Modus wiederherzustellen. Diese Steuerung wurde noch nicht an einer echten Brille geprüft; bei einer USB-Trennung kann die Wiederherstellung scheitern. Die Raumansicht reagiert auf 3DoF-Drehung, hat aber noch keine Positionsverfolgung. Andere Android-Apps werden noch nicht als unabhängige Fenster eingeblendet.
 
 ## Geplante Ausbaustufen
 
 1. Mit Max 2 am Flip 5 USB-Erkennung, Berichtstakt, Achsen und Einheiten prüfen und die 3DoF-Fusion kalibrieren.
-2. Stereoskopische Raumansicht und Recenter mit stabiler Sensorfusion bauen.
+2. SBS-Moduswechsel und Rückstellung durch die Brille validieren; Sensorfusion mit Beschleunigungsdaten gegen Drift verbessern.
 3. Bedienbare eigene Flächen, Bluetooth-Eingaben und lokale Medien ergänzen.
 4. SBS-3D-Player und Browser-/Streaming-Integrationen umsetzen.
 5. Eigenen Launcher und weitere Station-2-ähnliche App-Funktionen ergänzen.
@@ -61,8 +63,10 @@ Der Workflow unter `.github/workflows/android.yml` baut die Debug-APK auf GitHub
 1. Installiere die Debug-APK auf dem Android-Gerät.
 2. Starte **Bewegung starten** und drehe das Handy, um die Vorschau zu bewegen.
 3. Tippe auf **Mitte setzen**, um die aktuelle Blickrichtung als Ausgangspunkt zu verwenden.
-4. Mit Max 2: Brille über USB-C anschließen, Bewegungstest starten und den Android-Dialog für den USB-Zugriff bestätigen. Ohne Brille verwendet der Test weiter den Handy-Sensor.
-5. Wird ein Präsentationsdisplay erkannt, erscheint die Vorschau auch dort.
+4. **SBS-Vorschau aktivieren** zeigt auf jeder Hälfte ein eigenes Augenbild.
+5. Mit Max 2: Brille über USB-C anschließen, Bewegung starten und den Android-Dialog für den USB-Zugriff bestätigen. Ohne Brille verwendet der Test den Handy-Sensor.
+6. **Brille auf SBS umschalten** fordert den Modus an und liest ihn zurück. Mit **Vorherigen Modus wiederherstellen** versucht RokidDIY, den vorherigen Modus wiederherzustellen.
+7. Wird ein Präsentationsdisplay erkannt, erscheint die Vorschau auch dort.
 
 Wenn kein Display erscheint, prüfe zuerst, ob das Smartphone über USB-C ein Bild ausgibt. Tippe danach auf **Erneut suchen**.
 

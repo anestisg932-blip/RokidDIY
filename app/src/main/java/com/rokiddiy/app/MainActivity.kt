@@ -29,6 +29,9 @@ class MainActivity : Activity() {
     private lateinit var motionStatusText: TextView
     private lateinit var motionStageView: SpatialStageView
     private lateinit var motionButton: Button
+    private lateinit var stereoPreviewButton: Button
+    private lateinit var glassesModeButton: Button
+    private lateinit var glassesModeStatusText: TextView
     private lateinit var phonePoseTracker: PhonePoseTracker
     private lateinit var max2PoseTracker: Max2UsbPoseTracker
 
@@ -36,6 +39,9 @@ class MainActivity : Activity() {
     private var activeDisplayId: Int = Display.INVALID_DISPLAY
     private var listenerRegistered = false
     private var motionEnabled = false
+    private var stereoPreviewEnabled = false
+    private var glassesSbsModeActive = false
+    private var pendingGlassesSbsMode: Boolean? = null
     private var activePoseSource: HeadPoseSource? = null
     private var motionSourceLabel = "Handy-Sensor"
     private var currentPose = HeadPose()
@@ -72,6 +78,7 @@ class MainActivity : Activity() {
         }
         max2PoseTracker.stop()
         phonePoseTracker.stop()
+        clearGlassesModeState()
         activePoseSource = null
         closePresentation()
         super.onStop()
@@ -114,7 +121,7 @@ class MainActivity : Activity() {
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
         content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.3 · Max-2-IMU und 3DoF-Vorschau", 16f, MUTED),
+            text("v0.4 · Räumliche Flächen und SBS-Vorschau", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -142,6 +149,16 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginStart = dp(7) }
         )
         motionCard.addView(motionActions, verticalParams(top = 12))
+        stereoPreviewButton = button("SBS-Vorschau aktivieren") { toggleStereoPreview() }
+        motionCard.addView(stereoPreviewButton, verticalParams(top = 10))
+        motionCard.addView(
+            text("Zeigt getrennte Bilder für linkes und rechtes Auge. Die Vorschau schaltet die Brille nicht in den SBS-Modus.", 13f, MUTED),
+            verticalParams(top = 4)
+        )
+        glassesModeButton = button("Brille auf SBS umschalten") { toggleGlassesSbsMode() }
+        motionCard.addView(glassesModeButton, verticalParams(top = 12))
+        glassesModeStatusText = text("Zum Umschalten muss die Max 2 verbunden sein.", 13f, MUTED)
+        motionCard.addView(glassesModeStatusText, verticalParams(top = 4))
         content.addView(motionCard, verticalParams(bottom = 18))
 
         val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -164,13 +181,13 @@ class MainActivity : Activity() {
         val noteCard = card()
         noteCard.addView(text("So testest du die Verbindung", 18f, WHITE, bold = true), verticalParams(bottom = 10))
         noteCard.addView(
-            text("Mit angeschlossener Max 2 fragt Android nach USB-Zugriff und liest die IMU nur lesend aus. Ohne Brille läuft der Vorschautest weiter mit dem Handy-Sensor. Die Brillen-IMU ist noch nicht mit echter Hardware kalibriert.", 15f, MUTED),
+            text("Mit angeschlossener Max 2 fragt Android nach USB-Zugriff und liest die IMU nur lesend aus. Der Brillenmodus ändert sich erst mit der separaten SBS-Taste. Ohne Brille läuft die Bewegungsvorschau mit dem Handy-Sensor.", 15f, MUTED),
             verticalParams()
         )
         content.addView(noteCard, verticalParams(bottom = 18))
 
         content.addView(
-            text("Die Max-2-Auswertung integriert derzeit nur die Gyroskopwerte. Dadurch kann die Richtung mit der Zeit wegdriften; Achsen und Kalibrierung müssen mit einer echten Brille geprüft werden. Die Vorschau ist noch kein vollständiger Station-2-Ersatz.", 13f, MUTED),
+            text("Die Max-2-Auswertung integriert derzeit nur die Gyroskopwerte. Dadurch kann die Richtung mit der Zeit wegdriften; Achsen, Anzeigemodus und Kalibrierung müssen mit einer echten Brille geprüft werden. Die Vorschau ist noch kein vollständiger Station-2-Ersatz.", 13f, MUTED),
             verticalParams(top = 2, bottom = 8)
         )
 
@@ -212,6 +229,7 @@ class MainActivity : Activity() {
         try {
             presentation.show()
             presentation.setPose(currentPose)
+            presentation.setStereoPreview(stereoPreviewEnabled)
             activePresentation = presentation
             activeDisplayId = display.displayId
             presentationText.text = "Testfläche läuft auf ${display.name.ifBlank { "Display ${display.displayId}" }}."
@@ -240,6 +258,7 @@ class MainActivity : Activity() {
             motionEnabled = false
             max2PoseTracker.stop()
             phonePoseTracker.stop()
+            clearGlassesModeState()
             activePoseSource = null
             motionButton.text = "Bewegung starten"
             motionStatusText.text = "Bewegungstest pausiert. Die Flächen bleiben in der zuletzt gemessenen Lage."
@@ -251,6 +270,8 @@ class MainActivity : Activity() {
 
     private fun startMotionTracking() {
         motionEnabled = true
+        phonePoseTracker.stop()
+        activePoseSource = null
         val attempt = max2PoseTracker.startWithStatus(::onPoseChanged, ::onMax2StatusChanged)
         when (attempt) {
             Max2UsbPoseTracker.Attempt.STARTED -> onMax2StatusChanged(
@@ -261,12 +282,16 @@ class MainActivity : Activity() {
                 motionButton.text = "Bewegung stoppen"
                 motionStatusText.text = "Max 2 gefunden · Bitte die USB-Freigabe auf dem Handy bestätigen."
             }
-            Max2UsbPoseTracker.Attempt.DEVICE_NOT_FOUND -> startPhoneFallback(
-                "Keine Max 2 per USB gefunden · Handy-Sensor als Vorschau aktiv."
-            )
-            Max2UsbPoseTracker.Attempt.FAILED -> startPhoneFallback(
-                "Max-2-USB-Zugriff fehlgeschlagen · Handy-Sensor als Vorschau aktiv."
-            )
+            Max2UsbPoseTracker.Attempt.DEVICE_NOT_FOUND -> {
+                pendingGlassesSbsMode = null
+                if (::glassesModeStatusText.isInitialized) glassesModeStatusText.text = "Keine Max 2 gefunden; der Brillenmodus wurde nicht geändert."
+                startPhoneFallback("Keine Max 2 per USB gefunden · Handy-Sensor als Vorschau aktiv.")
+            }
+            Max2UsbPoseTracker.Attempt.FAILED -> {
+                pendingGlassesSbsMode = null
+                if (::glassesModeStatusText.isInitialized) glassesModeStatusText.text = "Max-2-USB-Zugriff fehlgeschlagen; der Brillenmodus wurde nicht geändert."
+                startPhoneFallback("Max-2-USB-Zugriff fehlgeschlagen · Handy-Sensor als Vorschau aktiv.")
+            }
         }
     }
 
@@ -278,15 +303,22 @@ class MainActivity : Activity() {
                 motionSourceLabel = "Max-2-IMU"
                 motionButton.text = "Bewegung stoppen"
                 motionStatusText.text = status.message
+                pendingGlassesSbsMode?.let { target ->
+                    pendingGlassesSbsMode = null
+                    requestGlassesSbsMode(target)
+                }
             }
             status.pending -> {
                 activePoseSource = null
                 motionButton.text = "Bewegung stoppen"
                 motionStatusText.text = status.message
             }
-            status.permissionDenied || status.failed -> startPhoneFallback(
-                "${status.message}\nHandy-Sensor als Vorschau aktiv."
-            )
+            status.permissionDenied || status.failed -> {
+                pendingGlassesSbsMode = null
+                if (glassesSbsModeActive) clearGlassesModeState()
+                if (::glassesModeStatusText.isInitialized) glassesModeStatusText.text = status.message
+                startPhoneFallback("${status.message}\nHandy-Sensor als Vorschau aktiv.")
+            }
         }
     }
 
@@ -296,6 +328,7 @@ class MainActivity : Activity() {
             return
         }
         max2PoseTracker.stop()
+        if (glassesSbsModeActive) clearGlassesModeState()
         activePoseSource = phonePoseTracker
         motionSourceLabel = "Handy-Sensor"
         val started = phonePoseTracker.start(::onPoseChanged)
@@ -318,6 +351,60 @@ class MainActivity : Activity() {
         activePresentation?.setPose(HeadPose())
         currentPose = HeadPose()
         if (motionEnabled) motionStatusText.text = "Mitte neu gesetzt · Dreh das Handy, um die Flächen zu bewegen."
+    }
+
+    private fun toggleStereoPreview() {
+        setStereoPreview(!stereoPreviewEnabled)
+    }
+
+    private fun setStereoPreview(enabled: Boolean) {
+        stereoPreviewEnabled = enabled
+        motionStageView.setStereoPreview(enabled)
+        activePresentation?.setStereoPreview(enabled)
+        stereoPreviewButton.text = if (stereoPreviewEnabled) "SBS-Vorschau ausschalten" else "SBS-Vorschau aktivieren"
+    }
+
+    private fun toggleGlassesSbsMode() {
+        if (pendingGlassesSbsMode != null) {
+            glassesModeStatusText.text = "Warte auf die USB-Freigabe der Max 2."
+            return
+        }
+        val target = !glassesSbsModeActive
+        if (max2PoseTracker.isRunning) {
+            requestGlassesSbsMode(target)
+            return
+        }
+        pendingGlassesSbsMode = target
+        glassesModeStatusText.text = "Suche die Max 2 und frage Android nach USB-Zugriff."
+        if (!motionEnabled || activePoseSource !== max2PoseTracker) startMotionTracking()
+    }
+
+    private fun requestGlassesSbsMode(enabled: Boolean) {
+        glassesModeStatusText.text = if (enabled) {
+            "Fordere SBS 1200p/60 an und prüfe die Rückmeldung der Brille …"
+        } else {
+            "Stelle den vorherigen Brillenmodus wieder her …"
+        }
+        max2PoseTracker.setSbsMode(enabled) { result ->
+            if (result.success) {
+                glassesSbsModeActive = enabled
+                glassesModeButton.text = if (enabled) "Vorherigen Modus wiederherstellen" else "Brille auf SBS umschalten"
+                glassesModeStatusText.text = result.message
+                setStereoPreview(enabled)
+            } else {
+                glassesModeStatusText.text = result.message
+            }
+        }
+    }
+
+    private fun clearGlassesModeState() {
+        glassesSbsModeActive = false
+        pendingGlassesSbsMode = null
+        if (::glassesModeButton.isInitialized) glassesModeButton.text = "Brille auf SBS umschalten"
+        if (::glassesModeStatusText.isInitialized) {
+            glassesModeStatusText.text = "Brillenmodus wurde beendet; RokidDIY hat versucht, den vorherigen Modus wiederherzustellen."
+        }
+        if (stereoPreviewEnabled && ::stereoPreviewButton.isInitialized) setStereoPreview(false)
     }
 
     private fun onPoseChanged(pose: HeadPose) {

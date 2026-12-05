@@ -12,8 +12,8 @@ android {
         applicationId = "com.rokiddiy.app"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
     }
 
     compileOptions {

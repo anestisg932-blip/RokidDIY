@@ -34,6 +34,8 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
         val failed: Boolean = false
     )
 
+    data class ModeResult(val success: Boolean, val message: String)
+
     private val appContext = context.applicationContext
     private val usbManager = appContext.getSystemService(Context.USB_SERVICE) as UsbManager
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -42,6 +44,8 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
     private var permissionReceiverRegistered = false
     private var usbConnection: UsbDeviceConnection? = null
     private var claimedInterface: UsbInterface? = null
+    private val modeLock = Any()
+    private var displayModeBeforeSbs: Int? = null
     @Volatile private var readerThread: Thread? = null
 
     @Volatile
@@ -101,12 +105,16 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
         isRunning = false
         readerThread?.interrupt()
         readerThread = null
-        synchronized(this) {
-            val connection = usbConnection
-            val usbInterface = claimedInterface
-            usbConnection = null
-            claimedInterface = null
+        synchronized(modeLock) {
+            val (connection, usbInterface) = synchronized(this) {
+                val oldConnection = usbConnection
+                val oldInterface = claimedInterface
+                usbConnection = null
+                claimedInterface = null
+                oldConnection to oldInterface
+            }
             if (connection != null) {
+                restoreDisplayMode(connection)
                 if (usbInterface != null) runCatching { connection.releaseInterface(usbInterface) }
                 runCatching { connection.close() }
             }
@@ -119,6 +127,96 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
     override fun recenter() {
         estimator.reset()
     }
+
+    /** Manually selects 1200p/60 SBS and restores the mode that was active before the change. */
+    fun setSbsMode(enabled: Boolean, onResult: (ModeResult) -> Unit) {
+        val connection = synchronized(this) { usbConnection.takeIf { isRunning } }
+        if (connection == null) {
+            mainHandler.post { onResult(ModeResult(false, "Zuerst die Max 2 per USB verbinden und freigeben.")) }
+            return
+        }
+        Thread({
+            val result = try {
+                synchronized(modeLock) {
+                    val stillConnected = synchronized(this) { usbConnection === connection && isRunning }
+                    if (!stillConnected) {
+                        ModeResult(false, "Die USB-Verbindung zur Max 2 ist nicht mehr aktiv.")
+                    } else if (enabled) {
+                        enableSbsMode(connection)
+                    } else {
+                        disableSbsMode(connection)
+                    }
+                }
+            } catch (error: Exception) {
+                ModeResult(false, error.message ?: "Der Brillenmodus ließ sich nicht ändern.")
+            }
+            mainHandler.post { onResult(result) }
+        }, "Rokid Max 2 display mode").apply { isDaemon = true }.start()
+    }
+
+    private fun enableSbsMode(connection: UsbDeviceConnection): ModeResult {
+        val previous = displayModeBeforeSbs ?: readDisplayMode(connection)
+            ?: return ModeResult(false, "Der aktuelle Brillenmodus ließ sich nicht auslesen; nichts wurde geändert.")
+        if (displayModeBeforeSbs == null) displayModeBeforeSbs = previous
+
+        val requestAccepted = writeDisplayMode(connection, MODE_SBS_1200_60)
+        val current = readDisplayMode(connection)
+        if (requestAccepted && current == MODE_SBS_1200_60) {
+            return ModeResult(true, "Max 2 bestätigt SBS 1200p/60. Android kann die externe Auflösung neu aushandeln.")
+        }
+
+        writeDisplayMode(connection, previous)
+        val restored = readDisplayMode(connection) == previous
+        if (restored) displayModeBeforeSbs = null
+        return ModeResult(false, if (restored) {
+            "Die Max 2 hat den SBS-Modus nicht bestätigt; der vorherige Anzeigemodus wurde wiederhergestellt."
+        } else {
+            "SBS wurde nicht bestätigt und die Rückstellung ließ sich nicht verifizieren. Trenne und verbinde die Brille erneut."
+        })
+    }
+
+    private fun disableSbsMode(connection: UsbDeviceConnection): ModeResult {
+        val previous = displayModeBeforeSbs
+            ?: return ModeResult(false, "Für diese Sitzung ist kein vorheriger Brillenmodus gespeichert.")
+        val requestAccepted = writeDisplayMode(connection, previous)
+        val restored = requestAccepted && readDisplayMode(connection) == previous
+        if (restored) {
+            displayModeBeforeSbs = null
+            return ModeResult(true, "Der vorherige Brillenmodus wurde wiederhergestellt.")
+        }
+        return ModeResult(false, "Die Rückstellung wurde nicht bestätigt. Trenne und verbinde die Brille erneut.")
+    }
+
+    private fun restoreDisplayMode(connection: UsbDeviceConnection) {
+        val previous = displayModeBeforeSbs ?: return
+        runCatching { writeDisplayMode(connection, previous) && readDisplayMode(connection) == previous }
+        displayModeBeforeSbs = null
+    }
+
+    private fun readDisplayMode(connection: UsbDeviceConnection): Int? {
+        val buffer = ByteArray(DISPLAY_MODE_PACKET_SIZE)
+        val count = connection.controlTransfer(
+            REQUEST_TYPE_VENDOR_IN,
+            REQUEST_GET_DISPLAY,
+            0,
+            INDEX_DISPLAY,
+            buffer,
+            buffer.size,
+            CONTROL_TIMEOUT_MS
+        )
+        return if (count >= 2) buffer[1].toInt() and 0xff else null
+    }
+
+    private fun writeDisplayMode(connection: UsbDeviceConnection, mode: Int): Boolean =
+        connection.controlTransfer(
+            REQUEST_TYPE_VENDOR_OUT,
+            REQUEST_SET_DISPLAY,
+            mode,
+            INDEX_DISPLAY,
+            byteArrayOf(0),
+            1,
+            CONTROL_TIMEOUT_MS
+        ) >= 0
 
     private val estimator = GyroPoseEstimator()
 
@@ -198,8 +296,11 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
             true
         }
         if (!wasActive) return
-        runCatching { connection.releaseInterface(usbInterface) }
-        runCatching { connection.close() }
+        synchronized(modeLock) {
+            restoreDisplayMode(connection)
+            runCatching { connection.releaseInterface(usbInterface) }
+            runCatching { connection.close() }
+        }
         failure?.let { emitStatus(Status(it, failed = true)) }
     }
 
@@ -374,5 +475,13 @@ class Max2UsbPoseTracker(context: Context) : HeadPoseSource {
         private const val COMBINED_GYRO_OFFSET = 21
         private const val READ_TIMEOUT_MS = 500
         private const val NO_PACKET_TIMEOUT_MS = 3_000
+        private const val REQUEST_TYPE_VENDOR_IN = 0xC0 // device-to-host | vendor | device
+        private const val REQUEST_TYPE_VENDOR_OUT = 0x40 // host-to-device | vendor | device
+        private const val REQUEST_GET_DISPLAY = 0x81
+        private const val REQUEST_SET_DISPLAY = 0x01
+        private const val INDEX_DISPLAY = 0x01
+        private const val MODE_SBS_1200_60 = 5
+        private const val DISPLAY_MODE_PACKET_SIZE = 64
+        private const val CONTROL_TIMEOUT_MS = 250
     }
 }

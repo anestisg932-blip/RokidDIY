@@ -46,4 +46,8 @@ class RokidTestPresentation(context: Context, display: Display) :
     fun setPose(pose: HeadPose) {
         if (::stageView.isInitialized) stageView.setPose(pose)
     }
+
+    fun setStereoPreview(enabled: Boolean) {
+        if (::stageView.isInitialized) stageView.setStereoPreview(enabled)
+    }
 }
