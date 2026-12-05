@@ -39,6 +39,7 @@ class SpatialStageView(context: Context) : View(context) {
         makePanel("BROWSER", "Web · Startseite", "Suchen oder Adresse eingeben", "Nachrichten   Arbeit   Videos", "Der Browser-Bereich ist noch eine Vorschau.", Color.rgb(76, 144, 230), 0f, -3.0f, 0f, 1.0f, 0.65f),
         makePanel("MEDIEN", "Mediathek · Vorschau", "Lokale Dateien", "Filme   Bilder   3D-SBS", "Der Medienplayer folgt als nächste Ausbaustufe.", Color.rgb(161, 119, 226), 0.90f, -3.05f, -10f, 0.80f, 0.52f)
     )
+    private val basePanelSizes = panelSurfaces.map { it.widthMeters to it.heightMeters }
 
     fun setPose(value: HeadPose) {
         pose = value
@@ -48,6 +49,17 @@ class SpatialStageView(context: Context) : View(context) {
     fun setStereoPreview(enabled: Boolean) {
         if (stereoPreview == enabled) return
         stereoPreview = enabled
+        postInvalidateOnAnimation()
+    }
+
+    fun setPanelSize(panelIndex: Int, sizeIndex: Int) {
+        if (panelIndex !in panelSurfaces.indices) return
+        val (baseWidth, baseHeight) = basePanelSizes[panelIndex]
+        val scale = PANEL_SIZE_SCALES[sizeIndex.coerceIn(PANEL_SIZE_SCALES.indices)]
+        panelSurfaces[panelIndex].apply {
+            widthMeters = baseWidth * scale
+            heightMeters = baseHeight * scale
+        }
         postInvalidateOnAnimation()
     }
 
@@ -246,8 +258,8 @@ class SpatialStageView(context: Context) : View(context) {
         val centerX: Float,
         val centerZ: Float,
         val yawDegrees: Float,
-        val widthMeters: Float,
-        val heightMeters: Float,
+        var widthMeters: Float,
+        var heightMeters: Float,
         var leftEyeBitmap: Bitmap? = null,
         var rightEyeBitmap: Bitmap? = null
     )
@@ -259,5 +271,6 @@ class SpatialStageView(context: Context) : View(context) {
         private const val EYE_SEPARATION_METERS = 0.064f
         private const val NEAR_CLIP_METERS = 0.12
         private const val MAX_PROJECTED_COORDINATE = 100_000f
+        private val PANEL_SIZE_SCALES = floatArrayOf(0.75f, 1f, 1.35f)
     }
 }

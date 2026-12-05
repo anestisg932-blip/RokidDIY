@@ -1,12 +1,13 @@
-# RokidDIY v0.11
+# RokidDIY v0.12
 
 RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spatial-Desktop-Vorschau auf dem Galaxy Z Flip 5 mit Rokid Max 2.
 
-## Aktueller Stand: v0.11
+## Aktueller Stand: v0.12
 
 - Erkennt externe Android-Präsentationsdisplays und öffnet dort automatisch eine eigene Ansicht.
 - Listet installierte Android-Apps auf und startet sie. Wenn Android App-Aktivitäten auf dem externen Display zulässt, fragt RokidDIY diesen Start an; andernfalls startet die App normal auf dem Handy.
 - Projiziert drei eigene Flächen als räumliche Karten: Desktop, Browser und Medien.
+- Stellt jede eigene Raumfläche unabhängig auf schmal, normal oder breit.
 - Zeichnet eine umschaltbare SBS-Vorschau mit getrennten Links-/Rechtsaugenbildern auf Handy und externem Display.
 - Fragt bei einer erkannten Rokid Max 2 den Android-USB-Zugriff an und liest deren IMU-Berichte nur lesend aus.
 - Kann auf ausdrücklichen Tastendruck den Max-2-SBS-Modus anfordern, die Rückmeldung prüfen und beim Zurückstellen den vorherigen Modus wiederherstellen.
@@ -26,6 +27,8 @@ Die SBS-Vorschau ist ein stereoskopisches Testbild für RokidDIYs eigene Fläche
 ### Grenzen der App-Bibliothek
 
 Die App-Bibliothek startet installierte Apps über ihre normalen Android-Startaktivitäten. Android entscheidet, ob eine Aktivität auf dem externen Display laufen darf; dafür müssen Gerät und Display sekundäre App-Aktivitäten unterstützen. Eine gestartete App wird dadurch nicht als unabhängiges, frei verschiebbares Fenster in RokidDIY eingebettet. RokidDIY ist weiterhin eine normale App und kein YodaOS-Systemlauncher.
+
+Die Größenwahl ändert die relative Breite und Höhe jeder RokidDIY-Karte. Sie zeigt noch keine kalibrierten Zollmaße oder den optischen Bildwinkel der Max 2 an.
 
 ## Geplante Ausbaustufen
 

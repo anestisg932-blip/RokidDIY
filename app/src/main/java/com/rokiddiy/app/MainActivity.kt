@@ -77,6 +77,8 @@ class MainActivity : Activity() {
     private var listenerRegistered = false
     private var motionEnabled = false
     private var stereoPreviewEnabled = false
+    private val panelSizeIndices = intArrayOf(1, 1, 1)
+    private val panelSizeButtons = mutableListOf<List<Button>>()
     private var glassesSbsModeActive = false
     private var pendingGlassesSbsMode: Boolean? = null
     private var selectedVideoUri: Uri? = null
@@ -205,7 +207,7 @@ class MainActivity : Activity() {
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
         content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.11 · 3DoF, SBS, Apps, Browser und Medien", 16f, MUTED),
+            text("v0.12 · 3DoF, Raumflächen, Apps und Medien", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -257,6 +259,17 @@ class MainActivity : Activity() {
         glassesModeStatusText = text("Zum Umschalten muss die Max 2 verbunden sein.", 13f, MUTED)
         motionCard.addView(glassesModeStatusText, verticalParams(top = 4))
         content.addView(motionCard, verticalParams(bottom = 18))
+
+        val panelSizeCard = card()
+        panelSizeCard.addView(text("RAUMFLÄCHEN · GRÖSSE", 12f, MINT, bold = true), verticalParams(bottom = 8))
+        panelSizeCard.addView(
+            text("Stelle Desktop, Browser und Medien unabhängig auf schmal, normal oder breit. Die Vorschau zeigt die relative Größe; reale Zollmaße sind noch nicht kalibriert.", 14f, MUTED),
+            verticalParams(bottom = 8)
+        )
+        panelSizeCard.addView(panelSizeRow(0, "Desktop"), verticalParams(top = 4))
+        panelSizeCard.addView(panelSizeRow(1, "Browser"), verticalParams(top = 4))
+        panelSizeCard.addView(panelSizeRow(2, "Medien"), verticalParams(top = 4))
+        content.addView(panelSizeCard, verticalParams(bottom = 18))
 
         val mediaCard = card()
         mediaCard.addView(text("MEDIEN · LOKAL & STREAM", 12f, MINT, bold = true), verticalParams(bottom = 8))
@@ -409,6 +422,48 @@ class MainActivity : Activity() {
         )
 
         return scrollView
+    }
+
+    private fun panelSizeRow(panelIndex: Int, label: String): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(text(label, 14f, WHITE, bold = true), verticalParams(bottom = 2))
+        }
+        val buttons = PANEL_SIZE_LABELS.mapIndexed { sizeIndex, choice ->
+            button(choice) { setPanelSize(panelIndex, sizeIndex) }
+        }
+        panelSizeButtons.add(buttons)
+        updatePanelSizeButtonLabels(panelIndex)
+
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        buttons.forEachIndexed { index, choiceButton ->
+            controls.addView(
+                choiceButton,
+                LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                    if (index < buttons.lastIndex) marginEnd = dp(4)
+                    if (index > 0) marginStart = dp(4)
+                }
+            )
+        }
+        row.addView(controls, verticalParams())
+        return row
+    }
+
+    private fun setPanelSize(panelIndex: Int, sizeIndex: Int) {
+        if (panelIndex !in panelSizeIndices.indices) return
+        panelSizeIndices[panelIndex] = sizeIndex.coerceIn(0, PANEL_SIZE_LABELS.lastIndex)
+        motionStageView.setPanelSize(panelIndex, panelSizeIndices[panelIndex])
+        activePresentation?.setPanelSize(panelIndex, panelSizeIndices[panelIndex])
+        updatePanelSizeButtonLabels(panelIndex)
+    }
+
+    private fun updatePanelSizeButtonLabels(panelIndex: Int) {
+        if (panelIndex !in panelSizeButtons.indices || panelIndex !in panelSizeIndices.indices) return
+        panelSizeButtons[panelIndex].forEachIndexed { index, sizeButton ->
+            val selected = index == panelSizeIndices[panelIndex]
+            sizeButton.text = PANEL_SIZE_LABELS[index] + if (selected) " ✓" else ""
+            sizeButton.isSelected = selected
+        }
     }
 
     private fun refreshAppShelf() {
@@ -971,6 +1026,7 @@ class MainActivity : Activity() {
             presentation.show()
             presentation.setPose(currentPose)
             presentation.setStereoPreview(stereoPreviewEnabled)
+            panelSizeIndices.forEachIndexed { index, sizeIndex -> presentation.setPanelSize(index, sizeIndex) }
             browserPanelBitmap?.let { presentation.setPanelBitmap(BROWSER_PANEL_INDEX, it) }
             mediaPanelBitmap?.let { presentation.setPanelBitmap(MEDIA_PANEL_INDEX, it) }
             if (mediaStereoMode != MEDIA_STEREO_2D) {
@@ -1216,6 +1272,7 @@ class MainActivity : Activity() {
         private const val MEDIA_STEREO_HALF_SBS = 1
         private const val MEDIA_STEREO_FULL_SBS = 2
         private const val MEDIA_STEREO_MODE_COUNT = 3
+        private val PANEL_SIZE_LABELS = listOf("Schmal", "Normal", "Breit")
         private val WHITE = Color.rgb(240, 245, 249)
         private val MUTED = Color.rgb(166, 181, 193)
         private val MINT = Color.rgb(116, 224, 195)

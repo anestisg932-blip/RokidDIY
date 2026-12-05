@@ -52,6 +52,10 @@ class RokidTestPresentation(context: Context, display: Display) :
         if (::stageView.isInitialized) stageView.setStereoPreview(enabled)
     }
 
+    fun setPanelSize(panelIndex: Int, sizeIndex: Int) {
+        if (::stageView.isInitialized) stageView.setPanelSize(panelIndex, sizeIndex)
+    }
+
     fun setPanelBitmap(panelIndex: Int, bitmap: Bitmap) {
         if (::stageView.isInitialized) stageView.setPanelBitmap(panelIndex, bitmap)
     }
