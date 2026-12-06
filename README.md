@@ -1,8 +1,8 @@
-# RokidDIY v0.17
+# RokidDIY v0.18
 
 RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spatial-Station auf Android-Handys mit Rokid Max 2.
 
-## Aktueller Stand: v0.17
+## Aktueller Stand: v0.18
 
 - Bietet eine Station-Oberfläche mit den Bereichen **Station**, **Apps** und **Setup** statt einer einzigen langen Werkzeugliste.
 - Kann in Android als Home-App ausgewählt werden. Die Auswahl erfolgt über den Android-Startbildschirm; RokidDIY ersetzt keine privilegierten YodaOS-Systemdienste.
@@ -12,6 +12,8 @@ RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spati
 - Überträgt nach ausdrücklicher Android-Freigabe eine ausgewählte App oder Anzeige als bewegte Desktop-Fläche auf das externe Display. Die Bildschirmaufnahme läuft in einem sichtbaren Android-Vordergrunddienst.
 - Stellt jede eigene Raumfläche unabhängig auf schmal, normal oder breit.
 - Verschiebt Desktop, Browser und Medien unabhängig nach links oder rechts und stellt ihren Abstand ein. Größe, Position und IPD bleiben nach einem Neustart gespeichert.
+- Bewegt Flächen direkt per Ziehen auf der Vorschau und ändert ihre Größe mit einer Zwei-Finger-Geste; Änderungen erscheinen auch auf dem externen Display und bleiben gespeichert.
+- Bietet einen Handy-Laserpointer, der mit dem Drehsensor die Zielmarke auf der Vorschau und dem externen Display bewegt.
 - Zeichnet eine umschaltbare SBS-Vorschau mit getrennten Links-/Rechtsaugenbildern auf Handy und externem Display.
 - Passt für die SBS-Vorschau den virtuellen Augenabstand von 53 bis 75 mm an. Rokid nennt denselben Software-IPD-Bereich für Station 2; RokidDIY verändert nur den virtuellen Kameraabstand und kann die optische Linsenposition nicht korrigieren ([Rokid-IPD-Angabe](https://global.rokid.com/blogs/station-2/what-is-the-range-of-pupil-distances-supported-by-station-2)).
 - Bietet einen experimentellen Sport-/Wackelfilter: schnelle Winkeländerungen werden adaptiv geglättet. Das verfolgt ein ähnliches Ziel wie Rokids Sportmodus, bildet dessen proprietäre Kalibrierung aber nicht nach und wurde nicht im Auto getestet ([Rokids Beschreibung des Sportmodus](https://global.rokid.com/en-hispano/blogs/station-2/how-does-the-station-2-handle-the-jittery-screen-with-the-max-glasses-the-ar-mode-is-bad-in-a-car-due-to-the-screen-shaking-is-this-fixed)).

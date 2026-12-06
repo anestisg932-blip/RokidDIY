@@ -8,6 +8,8 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.view.View
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.sin
@@ -17,6 +19,8 @@ import kotlin.math.tan
 class SpatialStageView(context: Context) : View(context) {
     private var pose = HeadPose()
     private var stereoPreview = false
+    private var laserPointerEnabled = false
+    private var laserPointerPose = HeadPose()
     private var ipdMillimeters = DEFAULT_IPD_MILLIMETERS
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val hudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -43,9 +47,28 @@ class SpatialStageView(context: Context) : View(context) {
     private val placeholderPanelBitmaps = panelSurfaces.map { it.bitmap }
     private val basePanelSizes = panelSurfaces.map { it.widthMeters to it.heightMeters }
     private val basePanelPositions = panelSurfaces.map { it.centerX to it.centerZ }
+    private val panelScales = FloatArray(panelSurfaces.size) { 1f }
+    private var selectedPanel = -1
+    private var lastTouchX = 0f
+    private var lastTouchY = 0f
+    var onPanelTransformChanged: ((Int, Float, Float, Float, Float) -> Unit)? = null
+    private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            if (selectedPanel !in panelSurfaces.indices) return false
+            setPanelScale(selectedPanel, panelScales[selectedPanel] * detector.scaleFactor)
+            notifyPanelTransform(selectedPanel)
+            return true
+        }
+    })
 
     fun setPose(value: HeadPose) {
         pose = value
+        postInvalidateOnAnimation()
+    }
+
+    fun setLaserPointer(enabled: Boolean, pointerPose: HeadPose = laserPointerPose) {
+        laserPointerEnabled = enabled
+        laserPointerPose = pointerPose
         postInvalidateOnAnimation()
     }
 
@@ -67,11 +90,31 @@ class SpatialStageView(context: Context) : View(context) {
         if (panelIndex !in panelSurfaces.indices) return
         val (baseWidth, baseHeight) = basePanelSizes[panelIndex]
         val scale = PANEL_SIZE_SCALES[sizeIndex.coerceIn(PANEL_SIZE_SCALES.indices)]
+        panelScales[panelIndex] = scale
         panelSurfaces[panelIndex].apply {
             widthMeters = baseWidth * scale
             heightMeters = baseHeight * scale
         }
         postInvalidateOnAnimation()
+    }
+
+    fun setPanelScale(panelIndex: Int, value: Float) {
+        if (panelIndex !in panelSurfaces.indices) return
+        val scale = value.coerceIn(0.45f, 2.0f)
+        panelScales[panelIndex] = scale
+        val (baseWidth, baseHeight) = basePanelSizes[panelIndex]
+        panelSurfaces[panelIndex].apply {
+            widthMeters = baseWidth * scale
+            heightMeters = baseHeight * scale
+        }
+        postInvalidateOnAnimation()
+    }
+
+    fun setPanelTransform(panelIndex: Int, horizontalMeters: Float, verticalMeters: Float, depthMeters: Float, scale: Float) {
+        if (panelIndex !in panelSurfaces.indices) return
+        setPanelOffset(panelIndex, horizontalMeters, depthMeters)
+        panelSurfaces[panelIndex].centerY = verticalMeters.coerceIn(-1.5f, 1.5f)
+        setPanelScale(panelIndex, scale)
     }
 
     /** Moves an individual virtual window while preserving its factory layout. */
@@ -129,6 +172,84 @@ class SpatialStageView(context: Context) : View(context) {
         }
     }
 
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        scaleDetector.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                selectedPanel = hitTestPanel(event.x, event.y)
+                lastTouchX = event.x
+                lastTouchY = event.y
+            if (selectedPanel >= 0) parent?.requestDisallowInterceptTouchEvent(true)
+                return selectedPanel >= 0
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (selectedPanel !in panelSurfaces.indices) return false
+                if (!scaleDetector.isInProgress) {
+                    val panel = panelSurfaces[selectedPanel]
+                    val depth = (-worldToCamera(panel.centerX.toDouble(), panel.centerY.toDouble(), panel.centerZ.toDouble())[2]).toFloat()
+                    if (depth > NEAR_CLIP_METERS) {
+                        val focalX = width / (2f * tan(Math.toRadians(HORIZONTAL_FOV_DEGREES / 2.0).toFloat()))
+                        val dx = event.x - lastTouchX
+                        val dy = event.y - lastTouchY
+                        panel.centerX = (panel.centerX + dx * depth / focalX).coerceIn(-3f, 3f)
+                        panel.centerY = (panel.centerY - dy * depth / focalY()).coerceIn(-1.5f, 1.5f)
+                        postInvalidateOnAnimation()
+                        notifyPanelTransform(selectedPanel)
+                    }
+                }
+                lastTouchX = event.x
+                lastTouchY = event.y
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                selectedPanel = -1
+                parent?.requestDisallowInterceptTouchEvent(false)
+                performClick()
+                return true
+            }
+        }
+        return selectedPanel >= 0
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
+    private fun hitTestPanel(x: Float, y: Float): Int {
+        if (width <= 0 || height <= 0) return -1
+        val focalX = width / (2f * tan(Math.toRadians(HORIZONTAL_FOV_DEGREES / 2.0).toFloat()))
+        val focalY = focalY()
+        return panelSurfaces.indices
+            .mapNotNull { index ->
+                val panel = panelSurfaces[index]
+                val camera = worldToCamera(panel.centerX.toDouble(), panel.centerY.toDouble(), panel.centerZ.toDouble())
+                val depth = -camera[2]
+                if (depth <= NEAR_CLIP_METERS) return@mapNotNull null
+                val centerX = width / 2f + camera[0].toFloat() / depth.toFloat() * focalX
+                val centerY = height / 2f - camera[1].toFloat() / depth.toFloat() * focalY
+                val panelWidth = panel.widthMeters / depth.toFloat() * focalX
+                val panelHeight = panel.heightMeters / depth.toFloat() * focalY
+                if (x in (centerX - panelWidth / 2)..(centerX + panelWidth / 2) &&
+                    y in (centerY - panelHeight / 2)..(centerY + panelHeight / 2)
+                ) index to depth else null
+            }
+            .minByOrNull { it.second }
+            ?.first ?: -1
+    }
+
+    private fun focalY(): Float {
+        val aspect = height.toFloat() / width.coerceAtLeast(1)
+        val verticalFov = 2f * atan(tan(Math.toRadians(HORIZONTAL_FOV_DEGREES / 2.0).toFloat()) * aspect)
+        return height / (2f * tan(verticalFov / 2f))
+    }
+
+    private fun notifyPanelTransform(index: Int) {
+        val (baseX, baseZ) = basePanelPositions[index]
+        val panel = panelSurfaces[index]
+        onPanelTransformChanged?.invoke(index, panel.centerX - baseX, panel.centerY, panel.centerZ - baseZ, panelScales[index])
+    }
+
     private fun drawEye(
         canvas: Canvas,
         left: Float,
@@ -150,11 +271,24 @@ class SpatialStageView(context: Context) : View(context) {
         panelSurfaces.forEach { panel ->
             drawPanel(canvas, panel, left, top, viewWidth, viewHeight, focalX, focalY, eyeOffsetMeters, eyeLabel)
         }
+        if (laserPointerEnabled) drawLaserPointer(canvas, left, top, viewWidth, viewHeight, focalX, focalY)
 
         hudPaint.textSize = (viewWidth / if (stereoPreview) 46f else 34f).coerceIn(7f, 13f)
         val hud = "$eyeLabel · Y ${signed(pose.yawDegrees)}°  P ${signed(pose.pitchDegrees)}°  R ${signed(pose.rollDegrees)}°"
         canvas.drawText(hud, left + viewWidth / 2f, top + viewHeight - hudPaint.textSize * 0.75f, hudPaint)
         canvas.restoreToCount(save)
+    }
+
+    private fun drawLaserPointer(canvas: Canvas, left: Float, top: Float, viewWidth: Float, viewHeight: Float, focalX: Float, focalY: Float) {
+        val targetX = (left + viewWidth / 2f + tan(Math.toRadians(laserPointerPose.yawDegrees.toDouble())).toFloat() * focalX)
+            .coerceIn(left + 8f, left + viewWidth - 8f)
+        val targetY = (top + viewHeight / 2f - tan(Math.toRadians(laserPointerPose.pitchDegrees.toDouble())).toFloat() * focalY)
+            .coerceIn(top + 8f, top + viewHeight - 8f)
+        val beam = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 82, 82); strokeWidth = resources.displayMetrics.density * 1.5f }
+        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 82, 82); style = Paint.Style.STROKE; strokeWidth = resources.displayMetrics.density * 2f }
+        canvas.drawLine(left + viewWidth / 2f, top + viewHeight * 0.82f, targetX, targetY, beam)
+        canvas.drawCircle(targetX, targetY, resources.displayMetrics.density * 8f, ring)
+        canvas.drawCircle(targetX, targetY, resources.displayMetrics.density * 2f, beam)
     }
 
     private fun drawPanel(
@@ -183,7 +317,7 @@ class SpatialStageView(context: Context) : View(context) {
         localCorners.forEachIndexed { index, corner ->
             val localX = corner[0]
             val worldX = panel.centerX + cos(yaw) * localX
-            val worldY = corner[1]
+            val worldY = panel.centerY + corner[1]
             val worldZ = panel.centerZ - sin(yaw) * localX
             val camera = worldToCamera(worldX, worldY, worldZ)
             val depth = -camera[2]
@@ -293,6 +427,7 @@ class SpatialStageView(context: Context) : View(context) {
         val yawDegrees: Float,
         var widthMeters: Float,
         var heightMeters: Float,
+        var centerY: Float = 0f,
         var leftEyeBitmap: Bitmap? = null,
         var rightEyeBitmap: Bitmap? = null
     )

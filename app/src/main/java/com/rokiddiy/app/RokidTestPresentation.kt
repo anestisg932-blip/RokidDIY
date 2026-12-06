@@ -16,6 +16,7 @@ class RokidTestPresentation(context: Context, display: Display) :
     Presentation(context, display, R.style.PresentationTheme) {
 
     private lateinit var stageView: SpatialStageView
+    private lateinit var brightnessOverlay: View
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,9 +37,15 @@ class RokidTestPresentation(context: Context, display: Display) :
         }
 
         stageView = SpatialStageView(getContext())
+        brightnessOverlay = View(getContext()).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            isClickable = false
+            alpha = 0f
+        }
         setContentView(
             FrameLayout(getContext()).apply {
                 addView(stageView, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                addView(brightnessOverlay, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             },
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
@@ -46,6 +53,15 @@ class RokidTestPresentation(context: Context, display: Display) :
 
     fun setPose(pose: HeadPose) {
         if (::stageView.isInitialized) stageView.setPose(pose)
+    }
+
+    fun setLaserPointer(enabled: Boolean, pose: HeadPose) {
+        if (::stageView.isInitialized) stageView.setLaserPointer(enabled, pose)
+    }
+
+    /** Software dimming overlay; this cannot set the glasses' physical panel brightness. */
+    fun setBrightness(percent: Int) {
+        if (::brightnessOverlay.isInitialized) brightnessOverlay.alpha = 1f - percent.coerceIn(15, 100) / 100f
     }
 
     fun setStereoPreview(enabled: Boolean) {
@@ -62,6 +78,14 @@ class RokidTestPresentation(context: Context, display: Display) :
 
     fun setPanelOffset(panelIndex: Int, horizontalMeters: Float, depthMeters: Float) {
         if (::stageView.isInitialized) stageView.setPanelOffset(panelIndex, horizontalMeters, depthMeters)
+    }
+
+    fun setPanelScale(panelIndex: Int, scale: Float) {
+        if (::stageView.isInitialized) stageView.setPanelScale(panelIndex, scale)
+    }
+
+    fun setPanelTransform(panelIndex: Int, horizontalMeters: Float, verticalMeters: Float, depthMeters: Float, scale: Float) {
+        if (::stageView.isInitialized) stageView.setPanelTransform(panelIndex, horizontalMeters, verticalMeters, depthMeters, scale)
     }
 
     fun setPanelBitmap(panelIndex: Int, bitmap: Bitmap) {

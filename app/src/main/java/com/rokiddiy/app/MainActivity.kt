@@ -39,6 +39,8 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -57,10 +59,12 @@ class MainActivity : Activity() {
     private lateinit var motionStatusText: TextView
     private lateinit var motionStageView: SpatialStageView
     private lateinit var motionButton: Button
+    private lateinit var laserPointerButton: Button
     private lateinit var stereoPreviewButton: Button
     private lateinit var sportModeButton: Button
     private lateinit var ipdValueText: TextView
     private lateinit var ipdSeekBar: SeekBar
+    private lateinit var brightnessValueText: TextView
     private lateinit var glassesModeButton: Button
     private lateinit var glassesModeStatusText: TextView
     private lateinit var mediaStatusText: TextView
@@ -79,8 +83,9 @@ class MainActivity : Activity() {
     private lateinit var embeddedBrowserView: WebView
     private lateinit var browserViewport: FrameLayout
     private lateinit var appShelfStatusText: TextView
-    private lateinit var appShelfContainer: LinearLayout
+    private lateinit var appShelfContainer: GridLayout
     private lateinit var phonePoseTracker: PhonePoseTracker
+    private lateinit var laserPointerTracker: PhonePoseTracker
     private lateinit var max2PoseTracker: Max2UsbPoseTracker
 
     private var activePresentation: RokidTestPresentation? = null
@@ -91,9 +96,12 @@ class MainActivity : Activity() {
     private var sportModeEnabled = false
     private val spatialPoseStabilizer = SpatialPoseStabilizer()
     private var ipdMillimeters = SpatialStageView.DEFAULT_IPD_MILLIMETERS
+    private var displayBrightnessPercent = 100
     private val panelSizeIndices = intArrayOf(1, 1, 1)
     private val panelHorizontalOffsets = FloatArray(3)
     private val panelDepthOffsets = FloatArray(3)
+    private val panelVerticalOffsets = FloatArray(3)
+    private val panelScales = FloatArray(3) { 1f }
     private val panelSizeButtons = mutableListOf<List<Button>>()
     private var glassesSbsModeActive = false
     private var pendingGlassesSbsMode: Boolean? = null
@@ -157,6 +165,8 @@ class MainActivity : Activity() {
     private var currentPose = HeadPose()
     private var startupFailed = false
     private var appShelfLoaded = false
+    private var laserPointerEnabled = false
+    private var laserPointerPose = HeadPose()
     private var navigationButtons: List<Button> = emptyList()
 
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -172,6 +182,7 @@ class MainActivity : Activity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
             phonePoseTracker = PhonePoseTracker(this)
+            laserPointerTracker = PhonePoseTracker(this)
             max2PoseTracker = Max2UsbPoseTracker(this)
             setContentView(createScreen())
         } catch (error: Exception) {
@@ -188,6 +199,7 @@ class MainActivity : Activity() {
             listenerRegistered = true
         }
         if (motionEnabled && activePoseSource?.isRunning != true) startMotionTracking()
+        if (laserPointerEnabled && !laserPointerTracker.isRunning) startLaserPointerTracking()
         if (browserOpen && ::embeddedBrowserView.isInitialized) {
             embeddedBrowserView.onResume()
             if (browserSpatialPreviewEnabled) startBrowserSpatialPreview()
@@ -209,10 +221,14 @@ class MainActivity : Activity() {
         val saved = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
         ipdMillimeters = saved.getInt("ipd_mm", SpatialStageView.DEFAULT_IPD_MILLIMETERS)
             .coerceIn(SpatialStageView.MIN_IPD_MILLIMETERS, SpatialStageView.MAX_IPD_MILLIMETERS)
+        displayBrightnessPercent = saved.getInt("display_brightness", 100).coerceIn(15, 100)
         panelSizeIndices.indices.forEach { index ->
             panelSizeIndices[index] = saved.getInt("panel_${index}_size", 1).coerceIn(0, PANEL_SIZE_LABELS.lastIndex)
             panelHorizontalOffsets[index] = saved.getFloat("panel_${index}_x", 0f).coerceIn(-1f, 1f)
             panelDepthOffsets[index] = saved.getFloat("panel_${index}_z", 0f).coerceIn(-1f, 1f)
+            panelVerticalOffsets[index] = saved.getFloat("panel_${index}_y", 0f).coerceIn(-1.5f, 1.5f)
+            panelScales[index] = saved.getFloat("panel_${index}_scale", PANEL_SIZE_SCALES[panelSizeIndices[index]])
+                .coerceIn(0.45f, 2f)
         }
     }
 
@@ -257,6 +273,7 @@ class MainActivity : Activity() {
         if (!ScreenCaptureSession.isRunning) {
             if (::max2PoseTracker.isInitialized) max2PoseTracker.stop()
             if (::phonePoseTracker.isInitialized) phonePoseTracker.stop()
+            if (::laserPointerTracker.isInitialized) laserPointerTracker.stop()
             clearGlassesModeState()
             activePoseSource = null
         }
@@ -302,7 +319,7 @@ class MainActivity : Activity() {
         )
         appShelfStatusText = text("Suche nach installierten Apps …", 14f, WHITE)
         appCard.addView(appShelfStatusText, verticalParams(bottom = 8))
-        appShelfContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        appShelfContainer = GridLayout(this).apply { columnCount = 4; useDefaultMargins = false }
         appCard.addView(appShelfContainer, verticalParams())
         appCard.addView(button("Apps neu laden") { refreshAppShelf(); appShelfLoaded = true }, verticalParams(top = 8))
         content.addView(appCard, verticalParams(bottom = 18))
@@ -328,11 +345,23 @@ class MainActivity : Activity() {
         motionCard.addView(motionStatusText, verticalParams(bottom = 10))
         motionStageView = SpatialStageView(this)
         motionStageView.setIpdMillimeters(ipdMillimeters)
-        panelSizeIndices.forEachIndexed { index, size -> motionStageView.setPanelSize(index, size) }
-        panelHorizontalOffsets.indices.forEach { index ->
-            motionStageView.setPanelOffset(index, panelHorizontalOffsets[index], panelDepthOffsets[index])
+        panelSizeIndices.indices.forEach { index ->
+            motionStageView.setPanelSize(index, panelSizeIndices[index])
+            motionStageView.setPanelTransform(index, panelHorizontalOffsets[index], panelVerticalOffsets[index], panelDepthOffsets[index], panelScales[index])
+        }
+        motionStageView.onPanelTransformChanged = { index, x, y, z, scale ->
+            panelHorizontalOffsets[index] = x
+            panelVerticalOffsets[index] = y
+            panelDepthOffsets[index] = z
+            panelScales[index] = scale
+            savePanelTransform(index)
+            activePresentation?.setPanelTransform(index, x, y, z, scale)
         }
         motionCard.addView(motionStageView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)))
+        motionCard.addView(
+            text("Fläche direkt ziehen, um sie zu verschieben; mit zwei Fingern größer oder kleiner ziehen. Die Änderung erscheint auch auf dem externen Display.", 13f, MUTED),
+            verticalParams(top = 6)
+        )
         val motionActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         motionButton = button("Bewegung starten") { toggleMotionTracking() }
         motionActions.addView(
@@ -346,6 +375,8 @@ class MainActivity : Activity() {
         motionCard.addView(motionActions, verticalParams(top = 12))
         stereoPreviewButton = button("SBS-Vorschau aktivieren") { toggleStereoPreview() }
         motionCard.addView(stereoPreviewButton, verticalParams(top = 10))
+        laserPointerButton = button("Handy-Laserpointer: aus") { toggleLaserPointer() }
+        motionCard.addView(laserPointerButton, verticalParams(top = 8))
         motionCard.addView(
             text("Zeigt getrennte Bilder für linkes und rechtes Auge. Die Vorschau schaltet die Brille nicht in den SBS-Modus.", 13f, MUTED),
             verticalParams(top = 4)
@@ -410,6 +441,25 @@ class MainActivity : Activity() {
         panelPositionCard.addView(panelPositionRow(1, "Browser"), verticalParams(top = 4))
         panelPositionCard.addView(panelPositionRow(2, "Medien"), verticalParams(top = 4))
         content.addView(panelPositionCard, verticalParams(bottom = 18))
+
+        val brightnessCard = card()
+        brightnessCard.addView(text("ANZEIGE · HELLIGKEIT", 12f, MINT, bold = true), verticalParams(bottom = 8))
+        brightnessCard.addView(
+            text("Software-Dimmung für die virtuelle Anzeige. Die physische Helligkeit der Brille hängt von ihrer eigenen Steuerung ab.", 14f, MUTED),
+            verticalParams(bottom = 6)
+        )
+        brightnessValueText = text("Virtuelle Helligkeit: $displayBrightnessPercent %", 14f, WHITE)
+        brightnessCard.addView(brightnessValueText, verticalParams())
+        brightnessCard.addView(SeekBar(this).apply {
+            max = 85
+            progress = displayBrightnessPercent - 15
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) { setDisplayBrightness(progress + 15) }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }, verticalParams())
+        content.addView(brightnessCard, verticalParams(bottom = 18))
 
         val mediaCard = card()
         mediaCard.addView(text("MEDIEN · LOKAL & STREAM", 12f, MINT, bold = true), verticalParams(bottom = 8))
@@ -567,9 +617,9 @@ class MainActivity : Activity() {
         settingsPage.addView(settingsContent, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
 
         val pageAssignments = listOf(
-            0 to content, 1 to content, 2 to content, 3 to content, 6 to content, 11 to content, 12 to content,
-            4 to appsContent, 5 to appsContent, 9 to appsContent, 10 to appsContent,
-            7 to settingsContent, 8 to settingsContent, 13 to settingsContent, 14 to settingsContent
+            0 to content, 1 to content, 2 to content, 3 to content, 6 to content, 12 to content, 13 to content,
+            4 to appsContent, 5 to appsContent, 10 to appsContent, 11 to appsContent,
+            7 to settingsContent, 8 to settingsContent, 9 to settingsContent, 14 to settingsContent, 15 to settingsContent
         )
         pageAssignments.forEach { (index, destination) ->
             originalViews.getOrNull(index)?.let { view ->
@@ -720,8 +770,12 @@ class MainActivity : Activity() {
         getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
             .putFloat("panel_${panelIndex}_x", panelHorizontalOffsets[panelIndex])
             .putFloat("panel_${panelIndex}_z", panelDepthOffsets[panelIndex])
+            .putFloat("panel_${panelIndex}_y", panelVerticalOffsets[panelIndex])
+            .putFloat("panel_${panelIndex}_scale", panelScales[panelIndex])
             .apply()
     }
+
+    private fun savePanelTransform(panelIndex: Int) = savePanelOffset(panelIndex)
 
     private fun formatOffset(value: Float): String = String.format(Locale.getDefault(), "%+.2f m", value)
 
@@ -730,11 +784,13 @@ class MainActivity : Activity() {
     private fun setPanelSize(panelIndex: Int, sizeIndex: Int) {
         if (panelIndex !in panelSizeIndices.indices) return
         panelSizeIndices[panelIndex] = sizeIndex.coerceIn(0, PANEL_SIZE_LABELS.lastIndex)
+        panelScales[panelIndex] = PANEL_SIZE_SCALES[panelSizeIndices[panelIndex]]
         getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
             .putInt("panel_${panelIndex}_size", panelSizeIndices[panelIndex])
             .apply()
         motionStageView.setPanelSize(panelIndex, panelSizeIndices[panelIndex])
         activePresentation?.setPanelSize(panelIndex, panelSizeIndices[panelIndex])
+        activePresentation?.setPanelScale(panelIndex, panelScales[panelIndex])
         updatePanelSizeButtonLabels(panelIndex)
     }
 
@@ -789,17 +845,44 @@ class MainActivity : Activity() {
             )
         }
 
-        installedApps.forEach { resolveInfo ->
+        val columns = if (resources.configuration.screenWidthDp < 420) 3 else 4
+        appShelfContainer.columnCount = columns
+        installedApps.forEachIndexed { index, resolveInfo ->
             val label = resolveInfo.loadLabel(packageManager).toString()
             val appPackageName = resolveInfo.activityInfo.packageName
             val launchIntent = packageManager.getLaunchIntentForPackage(appPackageName)
                 ?: Intent(Intent.ACTION_MAIN)
                     .addCategory(Intent.CATEGORY_LAUNCHER)
                     .setClassName(appPackageName, resolveInfo.activityInfo.name)
-            appShelfContainer.addView(
-                button("$label öffnen") { launchInstalledApp(launchIntent, label) },
-                verticalParams(top = 3)
-            )
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                background = roundedBackground(Color.rgb(29, 42, 55), dp(16))
+                setOnClickListener { launchInstalledApp(launchIntent, label) }
+                contentDescription = "$label öffnen"
+                addView(ImageView(this@MainActivity).apply {
+                    setImageDrawable(resolveInfo.loadIcon(packageManager))
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }, LinearLayout.LayoutParams(dp(42), dp(42)))
+                addView(TextView(this@MainActivity).apply {
+                    text = label
+                    textSize = 11f
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER
+                    setTextColor(WHITE)
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(34)).apply { topMargin = dp(4) })
+            }
+            val tileParams = GridLayout.LayoutParams(
+                GridLayout.spec(index / columns),
+                GridLayout.spec(index % columns, 1f)
+            ).apply {
+                width = 0
+                height = dp(90)
+                setMargins(dp(4), dp(4), dp(4), dp(4))
+            }
+            appShelfContainer.addView(tile, tileParams)
         }
     }
 
@@ -1372,11 +1455,13 @@ class MainActivity : Activity() {
         try {
             presentation.show()
             presentation.setPose(currentPose)
+            presentation.setLaserPointer(laserPointerEnabled, laserPointerPose)
+            presentation.setBrightness(displayBrightnessPercent)
             presentation.setStereoPreview(stereoPreviewEnabled)
             presentation.setIpdMillimeters(ipdMillimeters)
             panelSizeIndices.forEachIndexed { index, sizeIndex -> presentation.setPanelSize(index, sizeIndex) }
             panelHorizontalOffsets.indices.forEach { index ->
-                presentation.setPanelOffset(index, panelHorizontalOffsets[index], panelDepthOffsets[index])
+                presentation.setPanelTransform(index, panelHorizontalOffsets[index], panelVerticalOffsets[index], panelDepthOffsets[index], panelScales[index])
             }
             ScreenCaptureSession.latestFrame
                 ?.takeIf { ScreenCaptureSession.isRunning && ScreenCaptureSession.capturedContentVisible }
@@ -1538,6 +1623,36 @@ class MainActivity : Activity() {
         setStereoPreview(!stereoPreviewEnabled)
     }
 
+    private fun toggleLaserPointer() {
+        if (laserPointerEnabled) {
+            laserPointerEnabled = false
+            laserPointerTracker.stop()
+            motionStageView.setLaserPointer(false, laserPointerPose)
+            activePresentation?.setLaserPointer(false, laserPointerPose)
+            laserPointerButton.text = "Handy-Laserpointer: aus"
+            return
+        }
+        if (!startLaserPointerTracking()) {
+            motionStatusText.text = "Der Handy-Drehsensor ist für den Laserpointer nicht verfügbar."
+            return
+        }
+        laserPointerEnabled = true
+        motionStageView.setLaserPointer(true, laserPointerPose)
+        activePresentation?.setLaserPointer(true, laserPointerPose)
+        laserPointerButton.text = "Handy-Laserpointer: an"
+        motionStatusText.text = "Bewege das Handy wie einen Zeiger. Ziehen oder Zwei-Finger-Zoom geht direkt auf der Vorschau."
+    }
+
+    private fun startLaserPointerTracking(): Boolean {
+        val started = laserPointerTracker.start { pose ->
+            laserPointerPose = pose
+            if (::motionStageView.isInitialized) motionStageView.setLaserPointer(laserPointerEnabled, pose)
+            activePresentation?.setLaserPointer(laserPointerEnabled, pose)
+        }
+        if (started && ::laserPointerButton.isInitialized && laserPointerEnabled) laserPointerButton.text = "Handy-Laserpointer: an"
+        return started
+    }
+
     private fun setStereoPreview(enabled: Boolean) {
         stereoPreviewEnabled = enabled
         motionStageView.setStereoPreview(enabled)
@@ -1564,6 +1679,15 @@ class MainActivity : Activity() {
         ipdValueText.text = "Virtueller Augenabstand: $ipdMillimeters mm"
         motionStageView.setIpdMillimeters(ipdMillimeters)
         activePresentation?.setIpdMillimeters(ipdMillimeters)
+    }
+
+    private fun setDisplayBrightness(value: Int) {
+        displayBrightnessPercent = value.coerceIn(15, 100)
+        if (::brightnessValueText.isInitialized) brightnessValueText.text = "Virtuelle Helligkeit: $displayBrightnessPercent %"
+        getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
+            .putInt("display_brightness", displayBrightnessPercent)
+            .apply()
+        activePresentation?.setBrightness(displayBrightnessPercent)
     }
 
     private fun toggleGlassesSbsMode() {
@@ -1691,6 +1815,7 @@ class MainActivity : Activity() {
         private const val MEDIA_STEREO_FULL_SBS = 2
         private const val MEDIA_STEREO_MODE_COUNT = 3
         private val PANEL_SIZE_LABELS = listOf("Schmal", "Normal", "Breit")
+        private val PANEL_SIZE_SCALES = floatArrayOf(0.75f, 1f, 1.35f)
         private val WHITE = Color.rgb(240, 245, 249)
         private val MUTED = Color.rgb(166, 181, 193)
         private val MINT = Color.rgb(116, 224, 195)
