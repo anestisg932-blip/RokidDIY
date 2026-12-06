@@ -25,6 +25,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.text.InputType
 import android.view.Display
 import android.view.Gravity
@@ -76,6 +77,7 @@ class MainActivity : Activity() {
     private lateinit var webStatusText: TextView
     private lateinit var browserSnapshotButton: Button
     private lateinit var embeddedBrowserView: WebView
+    private lateinit var browserViewport: FrameLayout
     private lateinit var appShelfStatusText: TextView
     private lateinit var appShelfContainer: LinearLayout
     private lateinit var phonePoseTracker: PhonePoseTracker
@@ -90,6 +92,8 @@ class MainActivity : Activity() {
     private val spatialPoseStabilizer = SpatialPoseStabilizer()
     private var ipdMillimeters = SpatialStageView.DEFAULT_IPD_MILLIMETERS
     private val panelSizeIndices = intArrayOf(1, 1, 1)
+    private val panelHorizontalOffsets = FloatArray(3)
+    private val panelDepthOffsets = FloatArray(3)
     private val panelSizeButtons = mutableListOf<List<Button>>()
     private var glassesSbsModeActive = false
     private var pendingGlassesSbsMode: Boolean? = null
@@ -151,6 +155,9 @@ class MainActivity : Activity() {
     private var activePoseSource: HeadPoseSource? = null
     private var motionSourceLabel = "Handy-Sensor"
     private var currentPose = HeadPose()
+    private var startupFailed = false
+    private var appShelfLoaded = false
+    private var navigationButtons: List<Button> = emptyList()
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = refreshDisplays(openWhenFound = true)
@@ -160,15 +167,22 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        phonePoseTracker = PhonePoseTracker(this)
-        max2PoseTracker = Max2UsbPoseTracker(this)
-        setContentView(createScreen())
+        try {
+            loadSavedSettings()
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            phonePoseTracker = PhonePoseTracker(this)
+            max2PoseTracker = Max2UsbPoseTracker(this)
+            setContentView(createScreen())
+        } catch (error: Exception) {
+            showStartupFailure("App-Aufbau", error)
+        }
     }
 
     override fun onStart() {
         super.onStart()
+        if (startupFailed) return
+        try {
         if (!listenerRegistered) {
             displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
             listenerRegistered = true
@@ -181,11 +195,58 @@ class MainActivity : Activity() {
         refreshDisplays(openWhenFound = true)
         screenCaptureHandler.removeCallbacks(screenCaptureRunnable)
         screenCaptureHandler.post(screenCaptureRunnable)
+        } catch (error: Exception) {
+            showStartupFailure("App-Start", error)
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        if (::appShelfStatusText.isInitialized) refreshAppShelf()
+        if (startupFailed) return
+    }
+
+    private fun loadSavedSettings() {
+        val saved = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        ipdMillimeters = saved.getInt("ipd_mm", SpatialStageView.DEFAULT_IPD_MILLIMETERS)
+            .coerceIn(SpatialStageView.MIN_IPD_MILLIMETERS, SpatialStageView.MAX_IPD_MILLIMETERS)
+        panelSizeIndices.indices.forEach { index ->
+            panelSizeIndices[index] = saved.getInt("panel_${index}_size", 1).coerceIn(0, PANEL_SIZE_LABELS.lastIndex)
+            panelHorizontalOffsets[index] = saved.getFloat("panel_${index}_x", 0f).coerceIn(-1f, 1f)
+            panelDepthOffsets[index] = saved.getFloat("panel_${index}_z", 0f).coerceIn(-1f, 1f)
+        }
+    }
+
+    private fun showStartupFailure(stage: String, error: Exception) {
+        startupFailed = true
+        Log.e("RokidDIY", "Startfehler bei $stage", error)
+        val details = Log.getStackTraceString(error)
+        runCatching {
+            getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
+                .putString("last_start_error", "$stage\n$details")
+                .apply()
+        }
+        if (listenerRegistered && ::displayManager.isInitialized) {
+            runCatching { displayManager.unregisterDisplayListener(displayListener) }
+            listenerRegistered = false
+        }
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(28), dp(24), dp(28))
+            setBackgroundColor(Color.rgb(7, 12, 19))
+        }
+        page.addView(text("ROKIDDIY · STARTFEHLER", 13f, MINT, bold = true), verticalParams(bottom = 12))
+        page.addView(text("Die Station konnte nicht starten", 26f, WHITE, bold = true), verticalParams(bottom = 10))
+        page.addView(text("Der Fehler wurde gespeichert. Diese Details helfen, genau den betroffenen Startschritt zu beheben.", 15f, MUTED), verticalParams(bottom = 16))
+        page.addView(text("Schritt: $stage\n${error.javaClass.name}\n${error.message.orEmpty()}", 15f, WHITE, bold = true), verticalParams(bottom = 12))
+        page.addView(ScrollView(this).apply {
+            addView(TextView(this@MainActivity).apply {
+                text = details
+                textSize = 12f
+                setTextColor(MUTED)
+                setTextIsSelectable(true)
+            })
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(page)
     }
 
     override fun onStop() {
@@ -194,8 +255,8 @@ class MainActivity : Activity() {
             listenerRegistered = false
         }
         if (!ScreenCaptureSession.isRunning) {
-            max2PoseTracker.stop()
-            phonePoseTracker.stop()
+            if (::max2PoseTracker.isInitialized) max2PoseTracker.stop()
+            if (::phonePoseTracker.isInitialized) phonePoseTracker.stop()
             clearGlassesModeState()
             activePoseSource = null
         }
@@ -211,28 +272,6 @@ class MainActivity : Activity() {
         val scrollView = ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(Color.rgb(11, 17, 24))
-            setOnApplyWindowInsetsListener { view, insets ->
-                val bars = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                    insets.getInsets(WindowInsets.Type.systemBars())
-                } else {
-                    null
-                }
-                val horizontal = dp(22)
-                val top = dp(28)
-                val bottom = dp(28)
-                if (bars != null) {
-                    view.setPadding(horizontal + bars.left, top + bars.top, horizontal + bars.right, bottom + bars.bottom)
-                } else {
-                    @Suppress("DEPRECATION")
-                    view.setPadding(
-                        horizontal + insets.systemWindowInsetLeft,
-                        top + insets.systemWindowInsetTop,
-                        horizontal + insets.systemWindowInsetRight,
-                        bottom + insets.systemWindowInsetBottom
-                    )
-                }
-                insets
-            }
         }
 
         val content = LinearLayout(this).apply {
@@ -242,9 +281,9 @@ class MainActivity : Activity() {
         scrollView.addView(content, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
 
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
-        content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
+        content.addView(text("Spatial-Station", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.15 · 3DoF-Fusion, Raumflächen, Medien und Bildschirmübertragung", 16f, MUTED),
+            text("Drei Raumflächen · Apps · Medien · Einstellungen", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -265,7 +304,7 @@ class MainActivity : Activity() {
         appCard.addView(appShelfStatusText, verticalParams(bottom = 8))
         appShelfContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         appCard.addView(appShelfContainer, verticalParams())
-        appCard.addView(button("Apps neu laden") { refreshAppShelf() }, verticalParams(top = 8))
+        appCard.addView(button("Apps neu laden") { refreshAppShelf(); appShelfLoaded = true }, verticalParams(top = 8))
         content.addView(appCard, verticalParams(bottom = 18))
 
         val screenCaptureCard = card()
@@ -288,6 +327,11 @@ class MainActivity : Activity() {
         motionStatusText = text("Starte den Test. RokidDIY sucht zuerst die Max-2-IMU und nutzt sonst den Handy-Sensor.", 15f, WHITE)
         motionCard.addView(motionStatusText, verticalParams(bottom = 10))
         motionStageView = SpatialStageView(this)
+        motionStageView.setIpdMillimeters(ipdMillimeters)
+        panelSizeIndices.forEachIndexed { index, size -> motionStageView.setPanelSize(index, size) }
+        panelHorizontalOffsets.indices.forEach { index ->
+            motionStageView.setPanelOffset(index, panelHorizontalOffsets[index], panelDepthOffsets[index])
+        }
         motionCard.addView(motionStageView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)))
         val motionActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         motionButton = button("Bewegung starten") { toggleMotionTracking() }
@@ -355,6 +399,17 @@ class MainActivity : Activity() {
         panelSizeCard.addView(panelSizeRow(1, "Browser"), verticalParams(top = 4))
         panelSizeCard.addView(panelSizeRow(2, "Medien"), verticalParams(top = 4))
         content.addView(panelSizeCard, verticalParams(bottom = 18))
+
+        val panelPositionCard = card()
+        panelPositionCard.addView(text("RAUMFLÄCHEN · POSITION", 12f, MINT, bold = true), verticalParams(bottom = 8))
+        panelPositionCard.addView(
+            text("Verschiebe jede Fläche nach links oder rechts und stelle sie näher oder weiter weg. Die Werte bleiben auf diesem Handy gespeichert.", 14f, MUTED),
+            verticalParams(bottom = 8)
+        )
+        panelPositionCard.addView(panelPositionRow(0, "Desktop"), verticalParams(top = 4))
+        panelPositionCard.addView(panelPositionRow(1, "Browser"), verticalParams(top = 4))
+        panelPositionCard.addView(panelPositionRow(2, "Medien"), verticalParams(top = 4))
+        content.addView(panelPositionCard, verticalParams(bottom = 18))
 
         val mediaCard = card()
         mediaCard.addView(text("MEDIEN · LOKAL & STREAM", 12f, MINT, bold = true), verticalParams(bottom = 8))
@@ -466,14 +521,11 @@ class MainActivity : Activity() {
         browserCard.addView(browserNavRow, verticalParams(top = 4))
         webStatusText = text("Noch keine Webseite geöffnet.", 13f, MUTED)
         browserCard.addView(webStatusText, verticalParams(top = 5))
-        embeddedBrowserView = WebView(this).apply {
+        browserViewport = FrameLayout(this).apply {
             visibility = View.GONE
-            configureWebView(this) { address -> webAddressInput.setText(address) }
+            setBackgroundColor(Color.rgb(12, 21, 32))
         }
-        browserCard.addView(
-            embeddedBrowserView,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(320)).apply { topMargin = dp(8) }
-        )
+        browserCard.addView(browserViewport, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(320)).apply { topMargin = dp(8) })
         content.addView(browserCard, verticalParams(bottom = 18))
 
         val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -506,7 +558,91 @@ class MainActivity : Activity() {
             verticalParams(top = 2, bottom = 8)
         )
 
-        return scrollView
+        val originalViews = (0 until content.childCount).map { content.getChildAt(it) }
+        content.removeAllViews()
+        val appsPage = createPageScroll()
+        val appsContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        appsPage.addView(appsContent, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        val settingsPage = createPageScroll()
+        val settingsContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        settingsPage.addView(settingsContent, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+
+        val pageAssignments = listOf(
+            0 to content, 1 to content, 2 to content, 3 to content, 6 to content, 11 to content, 12 to content,
+            4 to appsContent, 5 to appsContent, 9 to appsContent, 10 to appsContent,
+            7 to settingsContent, 8 to settingsContent, 13 to settingsContent, 14 to settingsContent
+        )
+        pageAssignments.forEach { (index, destination) ->
+            originalViews.getOrNull(index)?.let { view ->
+                (view.parent as? ViewGroup)?.removeView(view)
+                destination.addView(view, verticalParams(bottom = 18))
+            }
+        }
+
+        val pageHost = FrameLayout(this)
+        val pages = listOf(scrollView, appsPage, settingsPage)
+        pages.forEach { it.setPadding(dp(22), dp(12), dp(22), dp(16)) }
+        pages.forEachIndexed { index, page ->
+            page.visibility = if (index == 0) View.VISIBLE else View.GONE
+            pageHost.addView(page, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
+
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(12), dp(22), dp(10))
+            addView(text("ROKIDDIY  /  STATION", 13f, MINT, bold = true), verticalParams(bottom = 2))
+            addView(text("Dein räumlicher Arbeitsbereich", 17f, WHITE, bold = true), verticalParams())
+        }
+        val navigation = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setBackgroundColor(Color.rgb(14, 22, 31))
+        }
+        val tabButtons = listOf("⌂  Station", "▦  Apps", "⚙  Setup").mapIndexed { index, title ->
+            button(title) { showStationPage(index, pages, navigationButtons) }.also {
+                it.layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(4); marginEnd = dp(4) }
+                styleNavigationButton(it, index == 0)
+            }
+        }
+        navigationButtons = tabButtons
+        tabButtons.forEach(navigation::addView)
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(7, 12, 19))
+            setOnApplyWindowInsetsListener { view, insets ->
+                val bars = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) insets.getInsets(WindowInsets.Type.systemBars()) else null
+                if (bars != null) view.setPadding(0, bars.top, 0, bars.bottom) else {
+                    @Suppress("DEPRECATION")
+                    view.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
+                }
+                insets
+            }
+            addView(brand, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(pageHost, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(navigation, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    private fun createPageScroll(): ScrollView = ScrollView(this).apply {
+        isFillViewport = true
+        setBackgroundColor(Color.rgb(7, 12, 19))
+    }
+
+    private fun showStationPage(index: Int, pages: List<ScrollView>, buttons: List<Button>) {
+        pages.forEachIndexed { pageIndex, page -> page.visibility = if (pageIndex == index) View.VISIBLE else View.GONE }
+        buttons.forEachIndexed { buttonIndex, tab -> styleNavigationButton(tab, buttonIndex == index) }
+        if (index == 1 && !appShelfLoaded) {
+            refreshAppShelf()
+            appShelfLoaded = true
+        }
+    }
+
+    private fun styleNavigationButton(tab: Button, selected: Boolean) {
+        tab.setTextColor(if (selected) Color.rgb(5, 23, 23) else WHITE)
+        tab.background = roundedBackground(if (selected) MINT else Color.rgb(29, 42, 55), dp(16))
+        tab.stateListAnimator = null
     }
 
     private fun panelSizeRow(panelIndex: Int, label: String): View {
@@ -534,9 +670,70 @@ class MainActivity : Activity() {
         return row
     }
 
+    private fun panelPositionRow(panelIndex: Int, label: String): View {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        row.addView(text(label, 14f, WHITE, bold = true), verticalParams(bottom = 2))
+
+        val horizontalLabel = text("Seitlich: ${formatOffset(panelHorizontalOffsets[panelIndex])}", 12f, MUTED)
+        row.addView(horizontalLabel, verticalParams(top = 2))
+        row.addView(SeekBar(this).apply {
+            max = 200
+            progress = (100 + panelHorizontalOffsets[panelIndex] * 100).toInt().coerceIn(0, 200)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val offset = (progress - 100) / 100f
+                    panelHorizontalOffsets[panelIndex] = offset
+                    horizontalLabel.text = "Seitlich: ${formatOffset(offset)}"
+                    applyPanelOffset(panelIndex)
+                    if (fromUser) savePanelOffset(panelIndex)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }, verticalParams())
+
+        val depthLabel = text("Abstand: ${formatDistance(panelDepthOffsets[panelIndex])}", 12f, MUTED)
+        row.addView(depthLabel, verticalParams(top = 2))
+        row.addView(SeekBar(this).apply {
+            max = 200
+            progress = (100 + panelDepthOffsets[panelIndex] * 100).toInt().coerceIn(0, 200)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val offset = (progress - 100) / 100f
+                    panelDepthOffsets[panelIndex] = offset
+                    depthLabel.text = "Abstand: ${formatDistance(offset)}"
+                    applyPanelOffset(panelIndex)
+                    if (fromUser) savePanelOffset(panelIndex)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }, verticalParams())
+        return row
+    }
+
+    private fun applyPanelOffset(panelIndex: Int) {
+        motionStageView.setPanelOffset(panelIndex, panelHorizontalOffsets[panelIndex], panelDepthOffsets[panelIndex])
+        activePresentation?.setPanelOffset(panelIndex, panelHorizontalOffsets[panelIndex], panelDepthOffsets[panelIndex])
+    }
+
+    private fun savePanelOffset(panelIndex: Int) {
+        getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
+            .putFloat("panel_${panelIndex}_x", panelHorizontalOffsets[panelIndex])
+            .putFloat("panel_${panelIndex}_z", panelDepthOffsets[panelIndex])
+            .apply()
+    }
+
+    private fun formatOffset(value: Float): String = String.format(Locale.getDefault(), "%+.2f m", value)
+
+    private fun formatDistance(offset: Float): String = String.format(Locale.getDefault(), "%.2f m", 3f - offset)
+
     private fun setPanelSize(panelIndex: Int, sizeIndex: Int) {
         if (panelIndex !in panelSizeIndices.indices) return
         panelSizeIndices[panelIndex] = sizeIndex.coerceIn(0, PANEL_SIZE_LABELS.lastIndex)
+        getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
+            .putInt("panel_${panelIndex}_size", panelSizeIndices[panelIndex])
+            .apply()
         motionStageView.setPanelSize(panelIndex, panelSizeIndices[panelIndex])
         activePresentation?.setPanelSize(panelIndex, panelSizeIndices[panelIndex])
         updatePanelSizeButtonLabels(panelIndex)
@@ -556,16 +753,22 @@ class MainActivity : Activity() {
         appShelfContainer.removeAllViews()
 
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        @Suppress("DEPRECATION")
-        val installedApps = packageManager.queryIntentActivities(launcherIntent, 0)
-            .asSequence()
-            .mapNotNull { resolved ->
-                val activityInfo = resolved.activityInfo ?: return@mapNotNull null
-                if (activityInfo.packageName == packageName) null else resolved
-            }
-            .distinctBy { it.activityInfo.packageName }
-            .sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale.getDefault()) }
-            .toList()
+        val installedApps = try {
+            @Suppress("DEPRECATION")
+            packageManager.queryIntentActivities(launcherIntent, 0)
+                .asSequence()
+                .mapNotNull { resolved ->
+                    val activityInfo = resolved.activityInfo ?: return@mapNotNull null
+                    if (activityInfo.packageName == packageName) null else resolved
+                }
+                .distinctBy { it.activityInfo.packageName }
+                .sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale.getDefault()) }
+                .toList()
+        } catch (error: Exception) {
+            Log.e("RokidDIY", "App-Bibliothek konnte nicht gelesen werden", error)
+            appShelfStatusText.text = "Android konnte die installierten Apps nicht auflisten."
+            return
+        }
 
         if (installedApps.isEmpty()) {
             appShelfStatusText.text = "Keine startbaren Apps gefunden."
@@ -643,7 +846,6 @@ class MainActivity : Activity() {
             displayListText.text = "Verbinde die Brille per USB-C (DisplayPort) und tippe auf „Erneut suchen“."
             closePresentation()
             updatePresentationText()
-            refreshAppShelf()
             return
         }
 
@@ -660,7 +862,6 @@ class MainActivity : Activity() {
             showPresentation(displays.first())
         }
         updatePresentationText()
-        refreshAppShelf()
     }
 
     private fun pickVideo() {
@@ -988,14 +1189,35 @@ class MainActivity : Activity() {
             webStatusText.text = "Bitte eine HTTPS-Adresse oder einen Suchbegriff eingeben."
             return
         }
+        val browser = ensureBrowserView() ?: return
         webAddressInput.setText(url)
         stopMediaPlayback()
-        embeddedBrowserView.visibility = View.VISIBLE
+        browserViewport.visibility = View.VISIBLE
+        browser.visibility = View.VISIBLE
         browserOpen = true
-        embeddedBrowserView.onResume()
-        embeddedBrowserView.loadUrl(url)
+        browser.onResume()
+        browser.loadUrl(url)
         webStatusText.text = "Öffne Webseite …"
         if (browserSpatialPreviewEnabled) startBrowserSpatialPreview()
+    }
+
+    private fun ensureBrowserView(): WebView? {
+        if (::embeddedBrowserView.isInitialized) return embeddedBrowserView
+        return try {
+            WebView(this).apply {
+                visibility = View.GONE
+                configureWebView(this) { address -> webAddressInput.setText(address) }
+                embeddedBrowserView = this
+                browserViewport.addView(
+                    this,
+                    FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                )
+            }
+        } catch (error: Exception) {
+            Log.e("RokidDIY", "WebView konnte nicht gestartet werden", error)
+            webStatusText.text = "Android-WebView konnte nicht gestartet werden: ${error.message ?: error.javaClass.simpleName}"
+            null
+        }
     }
 
     private fun normalizeWebAddress(input: String): String? {
@@ -1117,6 +1339,7 @@ class MainActivity : Activity() {
             embeddedBrowserView.stopLoading()
             embeddedBrowserView.visibility = View.GONE
         }
+        if (::browserViewport.isInitialized) browserViewport.visibility = View.GONE
         if (::browserSnapshotButton.isInitialized) browserSnapshotButton.text = "3DoF-Webseitenfläche starten"
         if (::webStatusText.isInitialized) webStatusText.text = "Browser geschlossen."
     }
@@ -1153,6 +1376,9 @@ class MainActivity : Activity() {
             presentation.setStereoPreview(stereoPreviewEnabled)
             presentation.setIpdMillimeters(ipdMillimeters)
             panelSizeIndices.forEachIndexed { index, sizeIndex -> presentation.setPanelSize(index, sizeIndex) }
+            panelHorizontalOffsets.indices.forEach { index ->
+                presentation.setPanelOffset(index, panelHorizontalOffsets[index], panelDepthOffsets[index])
+            }
             ScreenCaptureSession.latestFrame
                 ?.takeIf { ScreenCaptureSession.isRunning && ScreenCaptureSession.capturedContentVisible }
                 ?.let { presentation.setPanelBitmap(DESKTOP_PANEL_INDEX, it) }
@@ -1335,6 +1561,7 @@ class MainActivity : Activity() {
             SpatialStageView.MIN_IPD_MILLIMETERS,
             SpatialStageView.MAX_IPD_MILLIMETERS
         )
+        getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit().putInt("ipd_mm", ipdMillimeters).apply()
         ipdValueText.text = "Virtueller Augenabstand: $ipdMillimeters mm"
         motionStageView.setIpdMillimeters(ipdMillimeters)
         activePresentation?.setIpdMillimeters(ipdMillimeters)
@@ -1447,6 +1674,7 @@ class MainActivity : Activity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val PREFERENCES_NAME = "rokid_station_settings"
         private const val REQUEST_PICK_VIDEO = 4205
         private const val REQUEST_SCREEN_CAPTURE = 4215
         private const val DESKTOP_PANEL_INDEX = 0

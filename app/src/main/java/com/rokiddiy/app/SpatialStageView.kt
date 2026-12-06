@@ -42,6 +42,7 @@ class SpatialStageView(context: Context) : View(context) {
     )
     private val placeholderPanelBitmaps = panelSurfaces.map { it.bitmap }
     private val basePanelSizes = panelSurfaces.map { it.widthMeters to it.heightMeters }
+    private val basePanelPositions = panelSurfaces.map { it.centerX to it.centerZ }
 
     fun setPose(value: HeadPose) {
         pose = value
@@ -69,6 +70,17 @@ class SpatialStageView(context: Context) : View(context) {
         panelSurfaces[panelIndex].apply {
             widthMeters = baseWidth * scale
             heightMeters = baseHeight * scale
+        }
+        postInvalidateOnAnimation()
+    }
+
+    /** Moves an individual virtual window while preserving its factory layout. */
+    fun setPanelOffset(panelIndex: Int, horizontalMeters: Float, depthMeters: Float) {
+        if (panelIndex !in panelSurfaces.indices) return
+        val (baseX, baseZ) = basePanelPositions[panelIndex]
+        panelSurfaces[panelIndex].apply {
+            centerX = baseX + horizontalMeters.coerceIn(-1f, 1f)
+            centerZ = baseZ + depthMeters.coerceIn(-1f, 1f)
         }
         postInvalidateOnAnimation()
     }
@@ -276,8 +288,8 @@ class SpatialStageView(context: Context) : View(context) {
 
     private data class PanelSurface(
         var bitmap: Bitmap,
-        val centerX: Float,
-        val centerZ: Float,
+        var centerX: Float,
+        var centerZ: Float,
         val yawDegrees: Float,
         var widthMeters: Float,
         var heightMeters: Float,

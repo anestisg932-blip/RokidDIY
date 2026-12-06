@@ -60,6 +60,10 @@ class RokidTestPresentation(context: Context, display: Display) :
         if (::stageView.isInitialized) stageView.setPanelSize(panelIndex, sizeIndex)
     }
 
+    fun setPanelOffset(panelIndex: Int, horizontalMeters: Float, depthMeters: Float) {
+        if (::stageView.isInitialized) stageView.setPanelOffset(panelIndex, horizontalMeters, depthMeters)
+    }
+
     fun setPanelBitmap(panelIndex: Int, bitmap: Bitmap) {
         if (::stageView.isInitialized) stageView.setPanelBitmap(panelIndex, bitmap)
     }

@@ -1,14 +1,17 @@
-# RokidDIY v0.15
+# RokidDIY v0.16
 
-RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spatial-Desktop-Vorschau auf dem Galaxy Z Flip 5 mit Rokid Max 2.
+RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spatial-Station auf Android-Handys mit Rokid Max 2.
 
-## Aktueller Stand: v0.15
+## Aktueller Stand: v0.16
 
+- Bietet eine Station-Oberfläche mit den Bereichen **Station**, **Apps** und **Setup** statt einer einzigen langen Werkzeugliste.
+- Kann in Android als Home-App ausgewählt werden. Die Auswahl erfolgt über den Android-Startbildschirm; RokidDIY ersetzt keine privilegierten YodaOS-Systemdienste.
 - Erkennt externe Android-Präsentationsdisplays und öffnet dort automatisch eine eigene Ansicht.
 - Listet installierte Android-Apps auf und startet sie. Wenn Android App-Aktivitäten auf dem externen Display zulässt, fragt RokidDIY diesen Start an; andernfalls startet die App normal auf dem Handy.
 - Projiziert drei eigene Flächen als räumliche Karten: Desktop, Browser und Medien.
 - Überträgt nach ausdrücklicher Android-Freigabe eine ausgewählte App oder Anzeige als bewegte Desktop-Fläche auf das externe Display. Die Bildschirmaufnahme läuft in einem sichtbaren Android-Vordergrunddienst.
 - Stellt jede eigene Raumfläche unabhängig auf schmal, normal oder breit.
+- Verschiebt Desktop, Browser und Medien unabhängig nach links oder rechts und stellt ihren Abstand ein. Größe, Position und IPD bleiben nach einem Neustart gespeichert.
 - Zeichnet eine umschaltbare SBS-Vorschau mit getrennten Links-/Rechtsaugenbildern auf Handy und externem Display.
 - Passt für die SBS-Vorschau den virtuellen Augenabstand von 53 bis 75 mm an. Rokid nennt denselben Software-IPD-Bereich für Station 2; RokidDIY verändert nur den virtuellen Kameraabstand und kann die optische Linsenposition nicht korrigieren ([Rokid-IPD-Angabe](https://global.rokid.com/blogs/station-2/what-is-the-range-of-pupil-distances-supported-by-station-2)).
 - Bietet einen experimentellen Sport-/Wackelfilter: schnelle Winkeländerungen werden adaptiv geglättet. Das verfolgt ein ähnliches Ziel wie Rokids Sportmodus, bildet dessen proprietäre Kalibrierung aber nicht nach und wurde nicht im Auto getestet ([Rokids Beschreibung des Sportmodus](https://global.rokid.com/en-hispano/blogs/station-2/how-does-the-station-2-handle-the-jittery-screen-with-the-max-glasses-the-ar-mode-is-bad-in-a-car-due-to-the-screen-shaking-is-this-fixed)).
@@ -16,6 +19,8 @@ RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spati
 - Kann auf ausdrücklichen Tastendruck den Max-2-SBS-Modus anfordern, die Rückmeldung prüfen und beim Zurückstellen den vorherigen Modus wiederherstellen.
 - Spielt lokale Videos und unterstützte HTTPS-/RTSP-Netzwerkstreams als bewegte Karte in der 3DoF-Raumansicht ab. Die Wiedergabe hat Pause, Fortschrittsregler und eine Auswahl für 2D, Half-SBS-3D oder Full-SBS-3D.
 - Öffnet HTTPS-Seiten und Suchbegriffe im eigenen, auf dem Handy bedienbaren Browser. Mit gestarteter Raumvorschau wird der sichtbare Seiteninhalt ungefähr zweimal pro Sekunde in die Browserfläche der 3DoF-Ansicht kopiert.
+- Lädt die Browser-Komponente erst, wenn du den Browser öffnest, damit ein fehlender oder fehlerhafter Android-WebView-Anbieter den Start der Station nicht mehr blockiert.
+- Zeigt bei einem abgefangenen Startfehler die betroffene Startphase und den Stacktrace an, statt die App kommentarlos zu schließen.
 - Bewegt die Vorschau mit einem Quaternion-Filter aus Gyro- und Beschleunigungsdaten der Max 2; Schwerkraft korrigiert langsame Neigungsfehler, eine Ruhe-Erkennung passt den Gyro-Bias vorsichtig an.
 - Bietet eine manuelle sechsekündige Gyro-Bias-Kalibrierung, wenn die Max 2 ruhig auf einer festen Fläche liegt.
 - Verwendet ohne Brille den Android-Rotationssensor des Handys.
@@ -31,7 +36,7 @@ Die SBS-Vorschau ist ein stereoskopisches Testbild für RokidDIYs eigene Fläche
 
 ### Grenzen der App-Bibliothek
 
-Die App-Bibliothek startet installierte Apps über ihre normalen Android-Startaktivitäten. Android entscheidet, ob eine Aktivität auf dem externen Display laufen darf; dafür müssen Gerät und Display sekundäre App-Aktivitäten unterstützen. Eine gestartete App wird dadurch nicht als unabhängiges, frei verschiebbares Fenster in RokidDIY eingebettet. RokidDIY ist weiterhin eine normale App und kein YodaOS-Systemlauncher.
+Die App-Bibliothek startet installierte Apps über ihre normalen Android-Startaktivitäten. Android entscheidet, ob eine Aktivität auf dem externen Display laufen darf; dafür müssen Gerät und Display sekundäre App-Aktivitäten unterstützen. Eine gestartete App wird dadurch nicht als unabhängiges, frei verschiebbares Fenster in RokidDIY eingebettet. RokidDIY kann als Android-Home-App ausgewählt werden, erhält dadurch aber keine privilegierten YodaOS-Systemdienste.
 
 Die Größenwahl ändert die relative Breite und Höhe jeder RokidDIY-Karte. Sie zeigt noch keine kalibrierten Zollmaße oder den optischen Bildwinkel der Max 2 an. Die IPD-Vorschau ändert die virtuelle Augenbasis der SBS-Kamera, nicht den optischen Linsenabstand. Der Wert muss an einer echten Max 2 geprüft werden.
 
@@ -41,7 +46,7 @@ Die Größenwahl ändert die relative Breite und Höhe jeder RokidDIY-Karte. Sie
 2. IPD-Vorschau und Bewegungsfilter an Max 2 prüfen; SBS-Moduswechsel und Rückstellung validieren sowie Sensorfusion und Bewegungskomfort abstimmen.
 3. Videoformate, SBS-Trennung und flüssige 3DoF-Wiedergabe auf dem Flip 5 und mit der Max 2 prüfen; MV-HEVC und Spatial-Video-Umwandlung untersuchen.
 4. Browseraufnahme auf dem Flip prüfen und dann Streaming, lokale Mediathek sowie Eingabegeräte ergänzen.
-5. Bildschirmübertragung, externe App-Starts sowie USB-IMU auf dem Flip 5 und mit der Max 2 praktisch prüfen; danach eigene Launcher-Oberfläche, Eingabegeräte und Streaming-Clients stufenweise ausbauen.
+5. Bildschirmübertragung, externe App-Starts sowie USB-IMU auf dem S25 Edge und mit der Max 2 praktisch prüfen; danach Launcher, Eingabegeräte und Streaming-Clients weiter ausbauen.
 
 Eine belegte Übersicht der Station-2-Funktionen, dem RokidDIY-Stand und den Hardware-/Systemgrenzen steht in [docs/station-2-feature-matrix.md](docs/station-2-feature-matrix.md).
 
