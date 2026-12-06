@@ -40,6 +40,7 @@ class SpatialStageView(context: Context) : View(context) {
         makePanel("BROWSER", "Web · Startseite", "Suchen oder Adresse eingeben", "Nachrichten   Arbeit   Videos", "Der Browser-Bereich ist noch eine Vorschau.", Color.rgb(76, 144, 230), 0f, -3.0f, 0f, 1.0f, 0.65f),
         makePanel("MEDIEN", "Mediathek · Vorschau", "Lokale Dateien", "Filme   Bilder   3D-SBS", "Der Medienplayer folgt als nächste Ausbaustufe.", Color.rgb(161, 119, 226), 0.90f, -3.05f, -10f, 0.80f, 0.52f)
     )
+    private val placeholderPanelBitmaps = panelSurfaces.map { it.bitmap }
     private val basePanelSizes = panelSurfaces.map { it.widthMeters to it.heightMeters }
 
     fun setPose(value: HeadPose) {
@@ -76,6 +77,16 @@ class SpatialStageView(context: Context) : View(context) {
         if (panelIndex !in panelSurfaces.indices) return
         panelSurfaces[panelIndex].apply {
             this.bitmap = bitmap
+            leftEyeBitmap = null
+            rightEyeBitmap = null
+        }
+        postInvalidateOnAnimation()
+    }
+
+    fun resetPanel(panelIndex: Int) {
+        if (panelIndex !in panelSurfaces.indices) return
+        panelSurfaces[panelIndex].apply {
+            bitmap = placeholderPanelBitmaps[panelIndex]
             leftEyeBitmap = null
             rightEyeBitmap = null
         }

@@ -18,6 +18,8 @@ import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -61,6 +63,9 @@ class MainActivity : Activity() {
     private lateinit var glassesModeButton: Button
     private lateinit var glassesModeStatusText: TextView
     private lateinit var mediaStatusText: TextView
+    private lateinit var screenCaptureStatusText: TextView
+    private lateinit var screenCaptureStartButton: Button
+    private lateinit var screenCaptureStopButton: Button
     private lateinit var mediaPlaybackButton: Button
     private lateinit var mediaPreviewView: TextureView
     private lateinit var mediaSeekBar: SeekBar
@@ -104,6 +109,25 @@ class MainActivity : Activity() {
     private var mediaLeftEyeBitmap: Bitmap? = null
     private var mediaRightEyeBitmap: Bitmap? = null
     private var browserPanelBitmap: Bitmap? = null
+    private var displayedScreenCaptureFrame: Bitmap? = null
+    private val screenCaptureHandler = Handler(Looper.getMainLooper())
+    private val screenCaptureRunnable = object : Runnable {
+        override fun run() {
+            if (!::screenCaptureStatusText.isInitialized) return
+            screenCaptureStatusText.text = ScreenCaptureSession.status
+            screenCaptureStartButton.isEnabled = !ScreenCaptureSession.isRunning
+            screenCaptureStopButton.isEnabled = ScreenCaptureSession.isRunning
+            val frame = ScreenCaptureSession.latestFrame.takeIf {
+                ScreenCaptureSession.isRunning && ScreenCaptureSession.capturedContentVisible
+            }
+            if (frame !== displayedScreenCaptureFrame) {
+                displayedScreenCaptureFrame = frame
+                if (frame != null) activePresentation?.setPanelBitmap(DESKTOP_PANEL_INDEX, frame)
+                else if (activePresentation != null) activePresentation?.resetPanel(DESKTOP_PANEL_INDEX)
+            }
+            screenCaptureHandler.postDelayed(this, SCREEN_CAPTURE_REFRESH_INTERVAL_MS)
+        }
+    }
     private var browserOpen = false
     private var browserSpatialPreviewEnabled = false
     private val browserSnapshotHandler = Handler(Looper.getMainLooper())
@@ -155,6 +179,8 @@ class MainActivity : Activity() {
             if (browserSpatialPreviewEnabled) startBrowserSpatialPreview()
         }
         refreshDisplays(openWhenFound = true)
+        screenCaptureHandler.removeCallbacks(screenCaptureRunnable)
+        screenCaptureHandler.post(screenCaptureRunnable)
     }
 
     override fun onResume() {
@@ -167,14 +193,17 @@ class MainActivity : Activity() {
             displayManager.unregisterDisplayListener(displayListener)
             listenerRegistered = false
         }
-        max2PoseTracker.stop()
-        phonePoseTracker.stop()
-        clearGlassesModeState()
-        activePoseSource = null
+        if (!ScreenCaptureSession.isRunning) {
+            max2PoseTracker.stop()
+            phonePoseTracker.stop()
+            clearGlassesModeState()
+            activePoseSource = null
+        }
         browserSnapshotHandler.removeCallbacks(browserSnapshotRunnable)
         if (::embeddedBrowserView.isInitialized) embeddedBrowserView.onPause()
         stopMediaPlayback()
-        closePresentation()
+        screenCaptureHandler.removeCallbacks(screenCaptureRunnable)
+        if (!ScreenCaptureSession.isRunning) closePresentation()
         super.onStop()
     }
 
@@ -215,7 +244,7 @@ class MainActivity : Activity() {
         content.addView(text("ROKID DIY", 14f, MINT, bold = true), verticalParams(bottom = 10))
         content.addView(text("Spatial-Preview", 34f, WHITE, bold = true), verticalParams(bottom = 8))
         content.addView(
-            text("v0.14 · 3DoF-Fusion, IPD-Vorschau, Raumflächen und Medien", 16f, MUTED),
+            text("v0.15 · 3DoF-Fusion, Raumflächen, Medien und Bildschirmübertragung", 16f, MUTED),
             verticalParams(bottom = 26)
         )
 
@@ -238,6 +267,21 @@ class MainActivity : Activity() {
         appCard.addView(appShelfContainer, verticalParams())
         appCard.addView(button("Apps neu laden") { refreshAppShelf() }, verticalParams(top = 8))
         content.addView(appCard, verticalParams(bottom = 18))
+
+        val screenCaptureCard = card()
+        screenCaptureCard.addView(text("BILDSCHIRM AUF DIE BRILLE", 12f, MINT, bold = true), verticalParams(bottom = 8))
+        screenCaptureCard.addView(
+            text("Teile eine Android-App als bewegte Desktop-Fläche. Android fragt vor jeder Übertragung nach deiner Freigabe. Wähle im Systemdialog möglichst eine einzelne App; die RokidDIY-Vorschau bleibt währenddessen auf dem Handy eingefroren, damit keine Bildschleife entsteht.", 14f, MUTED),
+            verticalParams(bottom = 8)
+        )
+        screenCaptureStatusText = text(ScreenCaptureSession.status, 14f, WHITE)
+        screenCaptureCard.addView(screenCaptureStatusText, verticalParams(bottom = 8))
+        screenCaptureStartButton = button("Android-App auf Brille teilen") { requestScreenCapture() }
+        screenCaptureCard.addView(screenCaptureStartButton, verticalParams())
+        screenCaptureStopButton = button("Bildschirmübertragung beenden") { stopScreenCapture() }
+        screenCaptureStopButton.isEnabled = ScreenCaptureSession.isRunning
+        screenCaptureCard.addView(screenCaptureStopButton, verticalParams(top = 6))
+        content.addView(screenCaptureCard, verticalParams(bottom = 18))
 
         val motionCard = card()
         motionCard.addView(text("BEWEGUNG · 3DoF-VORSCHAU", 12f, MINT, bold = true), verticalParams(bottom = 8))
@@ -628,9 +672,47 @@ class MainActivity : Activity() {
         startActivityForResult(intent, REQUEST_PICK_VIDEO)
     }
 
+    private fun requestScreenCapture() {
+        if (ScreenCaptureSession.isRunning) return
+        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val permissionIntent = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForUserChoice())
+        } else {
+            manager.createScreenCaptureIntent()
+        }
+        startActivityForResult(permissionIntent, REQUEST_SCREEN_CAPTURE)
+        ScreenCaptureSession.status = "Warte auf Android-Freigabe und App-Auswahl …"
+        screenCaptureStatusText.text = ScreenCaptureSession.status
+    }
+
+    private fun stopScreenCapture() {
+        val intent = Intent(this, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP)
+        startService(intent)
+    }
+
     @Deprecated("Use the document picker result API when AndroidX Activity is added")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_SCREEN_CAPTURE) {
+            if (resultCode != RESULT_OK || data == null) {
+                ScreenCaptureSession.status = "Bildschirmfreigabe abgebrochen."
+                screenCaptureStatusText.text = ScreenCaptureSession.status
+                return
+            }
+            val serviceIntent = Intent(this, ScreenCaptureService::class.java).apply {
+                action = ScreenCaptureService.ACTION_START
+                putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
+                putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
+            }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+            ScreenCaptureSession.status = "Android richtet die Bildschirmübertragung ein …"
+            screenCaptureStatusText.text = ScreenCaptureSession.status
+            return
+        }
         if (requestCode != REQUEST_PICK_VIDEO || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -1042,6 +1124,8 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         browserSnapshotHandler.removeCallbacksAndMessages(null)
         mediaFrameHandler.removeCallbacksAndMessages(null)
+        screenCaptureHandler.removeCallbacksAndMessages(null)
+        closePresentation()
         pendingMediaUri = null
         releaseMediaPlayer(releaseSurface = true)
         if (::embeddedBrowserView.isInitialized) {
@@ -1069,6 +1153,9 @@ class MainActivity : Activity() {
             presentation.setStereoPreview(stereoPreviewEnabled)
             presentation.setIpdMillimeters(ipdMillimeters)
             panelSizeIndices.forEachIndexed { index, sizeIndex -> presentation.setPanelSize(index, sizeIndex) }
+            ScreenCaptureSession.latestFrame
+                ?.takeIf { ScreenCaptureSession.isRunning && ScreenCaptureSession.capturedContentVisible }
+                ?.let { presentation.setPanelBitmap(DESKTOP_PANEL_INDEX, it) }
             browserPanelBitmap?.let { presentation.setPanelBitmap(BROWSER_PANEL_INDEX, it) }
             mediaPanelBitmap?.let { presentation.setPanelBitmap(MEDIA_PANEL_INDEX, it) }
             if (mediaStereoMode != MEDIA_STEREO_2D) {
@@ -1361,6 +1448,8 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_PICK_VIDEO = 4205
+        private const val REQUEST_SCREEN_CAPTURE = 4215
+        private const val DESKTOP_PANEL_INDEX = 0
         private const val BROWSER_PANEL_INDEX = 1
         private const val MEDIA_PANEL_INDEX = 2
         private const val BROWSER_PANEL_WIDTH = 640
@@ -1369,6 +1458,7 @@ class MainActivity : Activity() {
         private const val MEDIA_PANEL_HEIGHT = 420
         private const val BROWSER_REFRESH_INTERVAL_MS = 500L
         private const val MEDIA_FRAME_INTERVAL_MS = 100L
+        private const val SCREEN_CAPTURE_REFRESH_INTERVAL_MS = 160L
         private const val MEDIA_STEREO_2D = 0
         private const val MEDIA_STEREO_HALF_SBS = 1
         private const val MEDIA_STEREO_FULL_SBS = 2

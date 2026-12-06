@@ -1,12 +1,13 @@
-# RokidDIY v0.14
+# RokidDIY v0.15
 
 RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spatial-Desktop-Vorschau auf dem Galaxy Z Flip 5 mit Rokid Max 2.
 
-## Aktueller Stand: v0.14
+## Aktueller Stand: v0.15
 
 - Erkennt externe Android-Präsentationsdisplays und öffnet dort automatisch eine eigene Ansicht.
 - Listet installierte Android-Apps auf und startet sie. Wenn Android App-Aktivitäten auf dem externen Display zulässt, fragt RokidDIY diesen Start an; andernfalls startet die App normal auf dem Handy.
 - Projiziert drei eigene Flächen als räumliche Karten: Desktop, Browser und Medien.
+- Überträgt nach ausdrücklicher Android-Freigabe eine ausgewählte App oder Anzeige als bewegte Desktop-Fläche auf das externe Display. Die Bildschirmaufnahme läuft in einem sichtbaren Android-Vordergrunddienst.
 - Stellt jede eigene Raumfläche unabhängig auf schmal, normal oder breit.
 - Zeichnet eine umschaltbare SBS-Vorschau mit getrennten Links-/Rechtsaugenbildern auf Handy und externem Display.
 - Passt für die SBS-Vorschau den virtuellen Augenabstand von 53 bis 75 mm an. Rokid nennt denselben Software-IPD-Bereich für Station 2; RokidDIY verändert nur den virtuellen Kameraabstand und kann die optische Linsenposition nicht korrigieren ([Rokid-IPD-Angabe](https://global.rokid.com/blogs/station-2/what-is-the-range-of-pupil-distances-supported-by-station-2)).
@@ -26,7 +27,7 @@ RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spati
 
 Die USB-Anbindung und die Sensorauswertung sind experimentell und wurden hier noch nicht mit einer echten Max 2 geprüft. Das Filtermodell nutzt eine öffentliche Messung des Rokid-Max-Sensorprotokolls und Rokids Angabe, dass Max 1 und Max 2 denselben IMU-Chip verwenden. Sensorachsen, Berichtstakt und Kalibrierwerte müssen trotzdem an einer echten Max 2 bestätigt werden. Die Schwerkraft korrigiert Neigung, aber ohne verlässliche Magnetometerkorrektur kann Yaw weiter driften. Für die manuelle Kalibrierung muss die Brille sechs Sekunden ruhig liegen. Android fragt vor dem ersten USB-Zugriff um Erlaubnis.
 
-Die SBS-Vorschau ist ein stereoskopisches Testbild für RokidDIYs eigene Flächen. Eine separate Taste sendet einen dokumentierten Moduswechsel an die Max 2, prüft den gelesenen Modus und versucht beim Zurückstellen, den zuvor aktiven Modus wiederherzustellen. Diese Steuerung wurde noch nicht an einer echten Brille geprüft; bei einer USB-Trennung kann die Wiederherstellung scheitern. Lokale Videos und unterstützte Netzwerkstreams laufen als 3DoF-Karte; der sichtbare TextureView wird ungefähr zehnmal pro Sekunde in die Raumfläche kopiert. Bei Half-SBS und Full-SBS kann RokidDIY die beiden Augenbilder trennen. Die Datei muss bereits SBS enthalten, und die Brille muss separat in den SBS-Modus geschaltet werden. Android muss den Codec unterstützen; MV-HEVC-Decodierung und Spatial-Video-Umwandlung sind nicht enthalten. HTTPS-Progressive-Streams, HLS mit MPEG-2-TS und RTSP hängen vom Android-Decoder und vom Anbieter ab. Geschützte Videos und Streams mit besonderen Anmeldeverfahren werden nicht zugesichert. Der eigene Browser kann HTTPS-Seiten laden, ist aber kein VR-/WebXR-Browser. Die sichtbare Webseite wird etwa zweimal pro Sekunde als Bild in die mittlere 3DoF-Fläche kopiert. Das ist keine interaktive Webseite im Raum; Eingaben, Links und Scrollen bedienst du weiterhin im Handy-Browser. Je nach Android/WebView kann die Aufnahme leer oder unvollständig sein, und DRM-Inhalte sind ausgeschlossen. Die Raumansicht reagiert auf 3DoF-Drehung, hat aber noch keine Positionsverfolgung. Andere Android-Apps werden noch nicht als unabhängige Fenster eingeblendet.
+Die SBS-Vorschau ist ein stereoskopisches Testbild für RokidDIYs eigene Flächen. Eine separate Taste sendet einen dokumentierten Moduswechsel an die Max 2, prüft den gelesenen Modus und versucht beim Zurückstellen, den zuvor aktiven Modus wiederherzustellen. Diese Steuerung wurde noch nicht an einer echten Brille geprüft; bei einer USB-Trennung kann die Wiederherstellung scheitern. Lokale Videos und unterstützte Netzwerkstreams laufen als 3DoF-Karte; der sichtbare TextureView wird ungefähr zehnmal pro Sekunde in die Raumfläche kopiert. Bei Half-SBS und Full-SBS kann RokidDIY die beiden Augenbilder trennen. Die Datei muss bereits SBS enthalten, und die Brille muss separat in den SBS-Modus geschaltet werden. Android muss den Codec unterstützen; MV-HEVC-Decodierung und Spatial-Video-Umwandlung sind nicht enthalten. HTTPS-Progressive-Streams, HLS mit MPEG-2-TS und RTSP hängen vom Android-Decoder und vom Anbieter ab. Geschützte Videos und Streams mit besonderen Anmeldeverfahren werden nicht zugesichert. Der eigene Browser kann HTTPS-Seiten laden, ist aber kein VR-/WebXR-Browser. Die sichtbare Webseite wird etwa zweimal pro Sekunde als Bild in die mittlere 3DoF-Fläche kopiert. Das ist keine interaktive Webseite im Raum; Eingaben, Links und Scrollen bedienst du weiterhin im Handy-Browser. Je nach Android/WebView kann die Aufnahme leer oder unvollständig sein, und DRM-Inhalte sind ausgeschlossen. Die Bildschirmübertragung fragt vor jeder Sitzung nach Android-Freigabe und überträgt Bild, aber keinen Ton. Auf unterstützten Geräten mit Android 14 und neuer kannst du im Systemdialog eine einzelne App wählen; ältere Android-Versionen bieten nur die ganze Anzeige an. Geschützte Fenster können schwarz bleiben. Die räumliche Vorschau auf dem Handy wird währenddessen eingefroren, damit eine Vollbildaufnahme keine Rückkopplung erzeugt. Die Übertragung wurde noch nicht auf dem Flip 5 mit der Max 2 geprüft. Die Raumansicht reagiert auf 3DoF-Drehung, hat aber noch keine Positionsverfolgung. Andere Android-Apps werden noch nicht als unabhängig verschiebbare Fenster eingeblendet.
 
 ### Grenzen der App-Bibliothek
 
@@ -40,7 +41,7 @@ Die Größenwahl ändert die relative Breite und Höhe jeder RokidDIY-Karte. Sie
 2. IPD-Vorschau und Bewegungsfilter an Max 2 prüfen; SBS-Moduswechsel und Rückstellung validieren sowie Sensorfusion und Bewegungskomfort abstimmen.
 3. Videoformate, SBS-Trennung und flüssige 3DoF-Wiedergabe auf dem Flip 5 und mit der Max 2 prüfen; MV-HEVC und Spatial-Video-Umwandlung untersuchen.
 4. Browseraufnahme auf dem Flip prüfen und dann Streaming, lokale Mediathek sowie Eingabegeräte ergänzen.
-5. Den App-Start mit Flip 5 und Max 2 prüfen; danach eigene Launcher-Oberfläche, Eingabegeräte und Streaming-Clients stufenweise ausbauen.
+5. Bildschirmübertragung, externe App-Starts sowie USB-IMU auf dem Flip 5 und mit der Max 2 praktisch prüfen; danach eigene Launcher-Oberfläche, Eingabegeräte und Streaming-Clients stufenweise ausbauen.
 
 Eine belegte Übersicht der Station-2-Funktionen, dem RokidDIY-Stand und den Hardware-/Systemgrenzen steht in [docs/station-2-feature-matrix.md](docs/station-2-feature-matrix.md).
 
@@ -86,6 +87,7 @@ Der Workflow unter `.github/workflows/android.yml` baut die Debug-APK auf GitHub
 10. Bei einem bereits vorhandenen SBS-Video kannst du **Video: 2D**, **Video: Half-SBS 3D** oder **Video: Full-SBS 3D** durchschalten. Wähle die passende Form für deine Datei; die Max 2 muss separat in den SBS-Modus geschaltet sein.
 11. Eine HTTPS-Adresse oder ein Suchbegriff im **Browser** öffnet die Seite direkt in der App. Du kannst im Handyfenster scrollen und Links öffnen.
 12. Tippe auf **3DoF-Webseitenfläche starten**. Die mittlere Raumkarte erhält dann ungefähr zweimal pro Sekunde ein neues Bild. Das Browserfenster auf dem Handy muss dafür geöffnet bleiben.
+13. Tippe auf **Android-App auf Brille teilen** und bestätige die Android-Freigabe. Wähle wenn möglich eine einzelne App. Das Bild erscheint auf der Desktop-Fläche des externen Displays; **Bildschirmübertragung beenden** oder die Android-Systemanzeige stoppt sie.
 
 Wenn kein Display erscheint, prüfe zuerst, ob das Smartphone über USB-C ein Bild ausgibt. Tippe danach auf **Erneut suchen**.
 
