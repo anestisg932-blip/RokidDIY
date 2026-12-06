@@ -88,6 +88,14 @@ class RokidTestPresentation(context: Context, display: Display) :
         if (::stageView.isInitialized) stageView.setPanelTransform(panelIndex, horizontalMeters, verticalMeters, depthMeters, scale)
     }
 
+    fun setPanelVisible(panelIndex: Int, visible: Boolean) {
+        if (::stageView.isInitialized) stageView.setPanelVisible(panelIndex, visible)
+    }
+
+    fun setFullscreenPanel(panelIndex: Int) {
+        if (::stageView.isInitialized) stageView.setFullscreenPanel(panelIndex)
+    }
+
     fun setPanelBitmap(panelIndex: Int, bitmap: Bitmap) {
         if (::stageView.isInitialized) stageView.setPanelBitmap(panelIndex, bitmap)
     }

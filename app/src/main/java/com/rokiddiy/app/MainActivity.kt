@@ -102,7 +102,11 @@ class MainActivity : Activity() {
     private val panelDepthOffsets = FloatArray(3)
     private val panelVerticalOffsets = FloatArray(3)
     private val panelScales = FloatArray(3) { 1f }
+    private val panelVisible = BooleanArray(3) { true }
     private val panelSizeButtons = mutableListOf<List<Button>>()
+    private val panelVisibilityButtons = mutableListOf<Button>()
+    private val panelFullscreenButtons = mutableListOf<Button>()
+    private var fullscreenPanelIndex = -1
     private var glassesSbsModeActive = false
     private var pendingGlassesSbsMode: Boolean? = null
     private var pendingGyroCalibration = false
@@ -222,6 +226,7 @@ class MainActivity : Activity() {
         ipdMillimeters = saved.getInt("ipd_mm", SpatialStageView.DEFAULT_IPD_MILLIMETERS)
             .coerceIn(SpatialStageView.MIN_IPD_MILLIMETERS, SpatialStageView.MAX_IPD_MILLIMETERS)
         displayBrightnessPercent = saved.getInt("display_brightness", 100).coerceIn(15, 100)
+        fullscreenPanelIndex = saved.getInt("fullscreen_panel", -1).coerceIn(-1, panelVisible.lastIndex)
         panelSizeIndices.indices.forEach { index ->
             panelSizeIndices[index] = saved.getInt("panel_${index}_size", 1).coerceIn(0, PANEL_SIZE_LABELS.lastIndex)
             panelHorizontalOffsets[index] = saved.getFloat("panel_${index}_x", 0f).coerceIn(-1f, 1f)
@@ -229,6 +234,7 @@ class MainActivity : Activity() {
             panelVerticalOffsets[index] = saved.getFloat("panel_${index}_y", 0f).coerceIn(-1.5f, 1.5f)
             panelScales[index] = saved.getFloat("panel_${index}_scale", PANEL_SIZE_SCALES[panelSizeIndices[index]])
                 .coerceIn(0.45f, 2f)
+            panelVisible[index] = saved.getBoolean("panel_${index}_visible", true)
         }
     }
 
@@ -348,7 +354,9 @@ class MainActivity : Activity() {
         panelSizeIndices.indices.forEach { index ->
             motionStageView.setPanelSize(index, panelSizeIndices[index])
             motionStageView.setPanelTransform(index, panelHorizontalOffsets[index], panelVerticalOffsets[index], panelDepthOffsets[index], panelScales[index])
+            motionStageView.setPanelVisible(index, panelVisible[index])
         }
+        motionStageView.setFullscreenPanel(fullscreenPanelIndex)
         motionStageView.onPanelTransformChanged = { index, x, y, z, scale ->
             panelHorizontalOffsets[index] = x
             panelVerticalOffsets[index] = y
@@ -440,6 +448,10 @@ class MainActivity : Activity() {
         panelPositionCard.addView(panelPositionRow(0, "Desktop"), verticalParams(top = 4))
         panelPositionCard.addView(panelPositionRow(1, "Browser"), verticalParams(top = 4))
         panelPositionCard.addView(panelPositionRow(2, "Medien"), verticalParams(top = 4))
+        panelPositionCard.addView(text("FENSTER", 12f, MINT, bold = true), verticalParams(top = 12, bottom = 4))
+        panelPositionCard.addView(panelWindowActionsRow(0, "Desktop"), verticalParams(top = 3))
+        panelPositionCard.addView(panelWindowActionsRow(1, "Browser"), verticalParams(top = 3))
+        panelPositionCard.addView(panelWindowActionsRow(2, "Medien"), verticalParams(top = 3))
         content.addView(panelPositionCard, verticalParams(bottom = 18))
 
         val brightnessCard = card()
@@ -759,6 +771,42 @@ class MainActivity : Activity() {
             })
         }, verticalParams())
         return row
+    }
+
+    private fun panelWindowActionsRow(panelIndex: Int, label: String): View {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(text(label, 13f, WHITE, bold = true), LinearLayout.LayoutParams(0, dp(44), 1f))
+        val visibilityButton = button(if (panelVisible[panelIndex]) "Schließen" else "Öffnen") {
+            setPanelVisible(panelIndex, !panelVisible[panelIndex])
+        }
+        val fullscreenButton = button(if (fullscreenPanelIndex == panelIndex) "Fenster" else "Vollbild") {
+            setFullscreenPanel(if (fullscreenPanelIndex == panelIndex) -1 else panelIndex)
+        }
+        panelVisibilityButtons.add(visibilityButton)
+        panelFullscreenButtons.add(fullscreenButton)
+        row.addView(visibilityButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(4) })
+        row.addView(fullscreenButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(4) })
+        return row
+    }
+
+    private fun setPanelVisible(panelIndex: Int, visible: Boolean) {
+        if (panelIndex !in panelVisible.indices) return
+        panelVisible[panelIndex] = visible
+        if (!visible && fullscreenPanelIndex == panelIndex) setFullscreenPanel(-1)
+        motionStageView.setPanelVisible(panelIndex, visible)
+        activePresentation?.setPanelVisible(panelIndex, visible)
+        getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean("panel_${panelIndex}_visible", visible).apply()
+        if (panelIndex in panelVisibilityButtons.indices) panelVisibilityButtons[panelIndex].text = if (visible) "Schließen" else "Öffnen"
+    }
+
+    private fun setFullscreenPanel(panelIndex: Int) {
+        fullscreenPanelIndex = panelIndex.takeIf { it in panelVisible.indices && panelVisible[it] } ?: -1
+        motionStageView.setFullscreenPanel(fullscreenPanelIndex)
+        activePresentation?.setFullscreenPanel(fullscreenPanelIndex)
+        getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
+            .putInt("fullscreen_panel", fullscreenPanelIndex).apply()
+        panelFullscreenButtons.forEachIndexed { index, button -> button.text = if (fullscreenPanelIndex == index) "Fenster" else "Vollbild" }
     }
 
     private fun applyPanelOffset(panelIndex: Int) {
@@ -1460,6 +1508,8 @@ class MainActivity : Activity() {
             presentation.setStereoPreview(stereoPreviewEnabled)
             presentation.setIpdMillimeters(ipdMillimeters)
             panelSizeIndices.forEachIndexed { index, sizeIndex -> presentation.setPanelSize(index, sizeIndex) }
+            panelVisible.indices.forEach { presentation.setPanelVisible(it, panelVisible[it]) }
+            presentation.setFullscreenPanel(fullscreenPanelIndex)
             panelHorizontalOffsets.indices.forEach { index ->
                 presentation.setPanelTransform(index, panelHorizontalOffsets[index], panelVerticalOffsets[index], panelDepthOffsets[index], panelScales[index])
             }

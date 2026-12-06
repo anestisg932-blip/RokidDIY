@@ -48,6 +48,8 @@ class SpatialStageView(context: Context) : View(context) {
     private val basePanelSizes = panelSurfaces.map { it.widthMeters to it.heightMeters }
     private val basePanelPositions = panelSurfaces.map { it.centerX to it.centerZ }
     private val panelScales = FloatArray(panelSurfaces.size) { 1f }
+    private val panelVisible = BooleanArray(panelSurfaces.size) { true }
+    private var fullscreenPanelIndex = -1
     private var selectedPanel = -1
     private var lastTouchX = 0f
     private var lastTouchY = 0f
@@ -115,6 +117,18 @@ class SpatialStageView(context: Context) : View(context) {
         setPanelOffset(panelIndex, horizontalMeters, depthMeters)
         panelSurfaces[panelIndex].centerY = verticalMeters.coerceIn(-1.5f, 1.5f)
         setPanelScale(panelIndex, scale)
+    }
+
+    fun setPanelVisible(panelIndex: Int, visible: Boolean) {
+        if (panelIndex !in panelSurfaces.indices) return
+        panelVisible[panelIndex] = visible
+        if (!visible && fullscreenPanelIndex == panelIndex) fullscreenPanelIndex = -1
+        postInvalidateOnAnimation()
+    }
+
+    fun setFullscreenPanel(panelIndex: Int) {
+        fullscreenPanelIndex = panelIndex.takeIf { it in panelSurfaces.indices && panelVisible[it] } ?: -1
+        postInvalidateOnAnimation()
     }
 
     /** Moves an individual virtual window while preserving its factory layout. */
@@ -268,8 +282,17 @@ class SpatialStageView(context: Context) : View(context) {
         val focalX = viewWidth / (2f * tan(Math.toRadians(HORIZONTAL_FOV_DEGREES / 2.0).toFloat()))
         val verticalFov = 2f * atan(tan(Math.toRadians(HORIZONTAL_FOV_DEGREES / 2.0).toFloat()) * viewHeight / viewWidth)
         val focalY = viewHeight / (2f * tan(verticalFov / 2f))
-        panelSurfaces.forEach { panel ->
-            drawPanel(canvas, panel, left, top, viewWidth, viewHeight, focalX, focalY, eyeOffsetMeters, eyeLabel)
+        if (fullscreenPanelIndex in panelSurfaces.indices) {
+            val index = fullscreenPanelIndex
+            val panel = panelSurfaces[index]
+            val (baseWidth, baseHeight) = basePanelSizes[index]
+            drawPanel(canvas, panel.copy(centerX = 0f, centerY = 0f, centerZ = -2.2f, yawDegrees = 0f,
+                widthMeters = baseWidth * 1.9f, heightMeters = baseHeight * 1.9f),
+                left, top, viewWidth, viewHeight, focalX, focalY, eyeOffsetMeters, eyeLabel)
+        } else {
+            panelSurfaces.forEachIndexed { index, panel ->
+                if (panelVisible[index]) drawPanel(canvas, panel, left, top, viewWidth, viewHeight, focalX, focalY, eyeOffsetMeters, eyeLabel)
+            }
         }
         if (laserPointerEnabled) drawLaserPointer(canvas, left, top, viewWidth, viewHeight, focalX, focalY)
 
