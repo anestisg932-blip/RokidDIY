@@ -172,6 +172,7 @@ class MainActivity : Activity() {
     private var laserPointerEnabled = false
     private var laserPointerPose = HeadPose()
     private var navigationButtons: List<Button> = emptyList()
+    private var pageSwitcher: ((Int) -> Unit)? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = refreshDisplays(openWhenFound = true)
@@ -667,6 +668,7 @@ class MainActivity : Activity() {
             }
         }
         navigationButtons = tabButtons
+        pageSwitcher = { index -> showStationPage(index, pages, navigationButtons) }
         tabButtons.forEach(navigation::addView)
 
         return LinearLayout(this).apply {
@@ -774,8 +776,10 @@ class MainActivity : Activity() {
     }
 
     private fun panelWindowActionsRow(panelIndex: Int, label: String): View {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        row.addView(text(label, 13f, WHITE, bold = true), LinearLayout.LayoutParams(0, dp(44), 1f))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        row.addView(text(label, 13f, WHITE, bold = true), verticalParams(bottom = 2))
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val startButton = button("Starten") { startPanel(panelIndex) }
         val visibilityButton = button(if (panelVisible[panelIndex]) "Schließen" else "Öffnen") {
             setPanelVisible(panelIndex, !panelVisible[panelIndex])
         }
@@ -784,9 +788,26 @@ class MainActivity : Activity() {
         }
         panelVisibilityButtons.add(visibilityButton)
         panelFullscreenButtons.add(fullscreenButton)
-        row.addView(visibilityButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(4) })
-        row.addView(fullscreenButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(4) })
+        listOf(startButton, visibilityButton, fullscreenButton).forEachIndexed { index, button ->
+            actions.addView(button, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                if (index > 0) marginStart = dp(4)
+                if (index < 2) marginEnd = dp(4)
+            })
+        }
+        row.addView(actions, verticalParams())
         return row
+    }
+
+    private fun startPanel(panelIndex: Int) {
+        setPanelVisible(panelIndex, true)
+        when (panelIndex) {
+            DESKTOP_PANEL_INDEX -> requestScreenCapture()
+            BROWSER_PANEL_INDEX -> {
+                pageSwitcher?.invoke(1)
+                webAddressInput.requestFocus()
+            }
+            MEDIA_PANEL_INDEX -> pickVideo()
+        }
     }
 
     private fun setPanelVisible(panelIndex: Int, visible: Boolean) {
@@ -936,15 +957,13 @@ class MainActivity : Activity() {
 
     private fun launchInstalledApp(intent: Intent, label: String) {
         val targetDisplayId = activeDisplayId
-        val canRequestSecondaryDisplay =
-            targetDisplayId != Display.INVALID_DISPLAY &&
-                packageManager.hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)
+        val canRequestSecondaryDisplay = targetDisplayId != Display.INVALID_DISPLAY
 
         if (canRequestSecondaryDisplay) {
             try {
                 val options = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplayId)
                 startActivity(intent, options.toBundle())
-                appShelfStatusText.text = "$label wird auf dem externen Display angefragt. Android kann den Start je nach Gerät ablehnen."
+                appShelfStatusText.text = "$label wird auf dem externen Display gestartet. Android kann Zielanzeige und Fenstergröße je nach App und Gerät ändern."
                 return
             } catch (_: ActivityNotFoundException) {
                 // Retry on the default display below.
