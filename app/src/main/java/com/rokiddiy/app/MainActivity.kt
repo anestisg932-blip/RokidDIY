@@ -422,7 +422,6 @@ class MainActivity : Activity() {
         mediaPreviewView = TextureView(this).apply {
             visibility = View.GONE
             setOpaque(false)
-            setBackgroundColor(Color.BLACK)
         }
         mediaPreviewView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {

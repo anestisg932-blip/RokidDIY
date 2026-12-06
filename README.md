@@ -1,8 +1,8 @@
-# RokidDIY v0.16
+# RokidDIY v0.17
 
 RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spatial-Station auf Android-Handys mit Rokid Max 2.
 
-## Aktueller Stand: v0.16
+## Aktueller Stand: v0.17
 
 - Bietet eine Station-Oberfläche mit den Bereichen **Station**, **Apps** und **Setup** statt einer einzigen langen Werkzeugliste.
 - Kann in Android als Home-App ausgewählt werden. Die Auswahl erfolgt über den Android-Startbildschirm; RokidDIY ersetzt keine privilegierten YodaOS-Systemdienste.
@@ -20,6 +20,7 @@ RokidDIY ist ein Android-Projekt für eine eigene, schrittweise aufgebaute Spati
 - Spielt lokale Videos und unterstützte HTTPS-/RTSP-Netzwerkstreams als bewegte Karte in der 3DoF-Raumansicht ab. Die Wiedergabe hat Pause, Fortschrittsregler und eine Auswahl für 2D, Half-SBS-3D oder Full-SBS-3D.
 - Öffnet HTTPS-Seiten und Suchbegriffe im eigenen, auf dem Handy bedienbaren Browser. Mit gestarteter Raumvorschau wird der sichtbare Seiteninhalt ungefähr zweimal pro Sekunde in die Browserfläche der 3DoF-Ansicht kopiert.
 - Lädt die Browser-Komponente erst, wenn du den Browser öffnest, damit ein fehlender oder fehlerhafter Android-WebView-Anbieter den Start der Station nicht mehr blockiert.
+- Behebt den Startabsturz auf dem S25 Edge: `TextureView` darf keine Hintergrundfarbe über `setBackgroundColor` erhalten.
 - Zeigt bei einem abgefangenen Startfehler die betroffene Startphase und den Stacktrace an, statt die App kommentarlos zu schließen.
 - Bewegt die Vorschau mit einem Quaternion-Filter aus Gyro- und Beschleunigungsdaten der Max 2; Schwerkraft korrigiert langsame Neigungsfehler, eine Ruhe-Erkennung passt den Gyro-Bias vorsichtig an.
 - Bietet eine manuelle sechsekündige Gyro-Bias-Kalibrierung, wenn die Max 2 ruhig auf einer festen Fläche liegt.
